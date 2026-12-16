@@ -424,3 +424,62 @@ test('copy mode: move, select, search and copy terminal output', () => {
   press(app, 'q');
   assert.equal(app.copy, null);
 });
+
+import { execFileSync } from 'node:child_process';
+import { parseStatus } from '../src/git.js';
+
+test('git status parsing: branch, staged, changed, renames, untracked', () => {
+  const raw = ['## main...origin/main [ahead 2, behind 1]', 'M  staged.js', ' M changed.js', 'MM both.js', 'R  new.js', 'old.js', '?? fresh.txt', ''].join('\0');
+  const s = parseStatus(raw);
+  assert.deepEqual([s.branch, s.upstream, s.ahead, s.behind], ['main', 'origin/main', 2, 1]);
+  assert.deepEqual(s.staged.map((e) => e.code + e.path), ['Mstaged.js', 'Mboth.js', 'Rnew.js']);
+  assert.equal(s.staged[2].orig, 'old.js');
+  assert.deepEqual(s.changes.map((e) => e.code + e.path), ['Mchanged.js', 'Mboth.js', '?fresh.txt']);
+  assert.equal(parseStatus('## No commits yet on main\0').branch, 'main');
+});
+
+test('git view: diff, stage, commit from the keyboard', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-git-'));
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.name', 'ASE Test');
+  g('config', 'user.email', 'test@example.invalid');
+  g('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'first');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one\ntwo\n');
+  fs.writeFileSync(path.join(dir, 'b.txt'), 'new file\n');
+
+  const app = makeApp('legacy', dir);
+  press(app, '\x1bg');
+  assert.equal(app.focus, 'explorer');
+  assert.equal(app.sideView, 'git');
+  assert.deepEqual(app.git.files().map((e) => e.code + e.path), ['Ma.txt', '?b.txt']);
+  assert.match(screenText(app), /CHANGES \(2\)/);
+
+  press(app, '\r');
+  const diff = app.wins.find((d) => d?.isDiff);
+  assert.ok(diff, 'diff window opened');
+  assert.ok(diff.lines.includes('+two'), 'diff shows the added line');
+  assert.equal(app.focus, 'explorer', 'focus stays in the list');
+
+  press(app, ' ');
+  assert.deepEqual(app.git.st.staged.map((e) => e.path), ['a.txt'], 'Space stages');
+  press(app, 'c');
+  assert.ok(app.textIn, 'commit asks for a message');
+  typeText(app, 'second change');
+  press(app, '\r');
+  await waitFor(() => !app.git.busy && app.git.st.staged.length === 0);
+  assert.match(g('log', '--oneline', '-1'), /second change/);
+  assert.match(app.note.text, /committed: second change/);
+
+  press(app, 'S');
+  assert.deepEqual(app.git.st.staged.map((e) => e.path), ['b.txt'], 'S stages everything');
+  press(app, 'U');
+  assert.equal(app.git.st.staged.length, 0, 'U unstages everything');
+  press(app, 'c');
+  assert.match(app.note.text, /nothing staged/);
+  press(app, '\x1bg');
+  assert.notEqual(app.focus, 'explorer', 'G again goes back');
+});

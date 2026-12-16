@@ -44,7 +44,9 @@ const LANGS = {
   css: { block: ['/*', '*/'], quotes: '"\'', kw: new Set() },
   markup: { block: ['<!--', '-->'], quotes: '"\'', kw: new Set(), tags: true },
   md: { md: true },
+  diff: { diff: true },
 };
+export const DIFF_LANG = LANGS.diff;
 
 const BY_EXT = {
   js: 'js', mjs: 'js', cjs: 'js', jsx: 'js', ts: 'js', tsx: 'js', mts: 'js', cts: 'js',
@@ -59,6 +61,7 @@ const BY_EXT = {
   css: 'css', scss: 'css', less: 'css',
   html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', vue: 'markup', svelte: 'markup',
   md: 'md', markdown: 'md',
+  diff: 'diff', patch: 'diff',
 };
 const BY_NAME = { makefile: 'sh', dockerfile: 'sh', '.bashrc': 'sh', '.zshrc': 'sh', '.profile': 'sh', '.gitignore': 'conf', '.env': 'conf' };
 
@@ -101,8 +104,19 @@ function findClose(line, from, q) {
   return -1;
 }
 
+function tokenizeDiff(line) {
+  const st =
+    line.startsWith('+++') || line.startsWith('---') || /^(diff |index |new file|deleted file|similarity|rename )/.test(line) ? T.dim
+    : line.startsWith('+') ? T.diffAdd
+    : line.startsWith('-') ? T.diffDel
+    : line.startsWith('@@') ? T.diffHunk
+    : '';
+  return { st: new Array(line.length).fill(st), state: false };
+}
+
 export function tokenize(line, lang, state) {
   if (lang.md) return tokenizeMd(line, state);
+  if (lang.diff) return tokenizeDiff(line);
   const st = new Array(line.length).fill('');
   const n = line.length;
   const fill = (a, b, s) => st.fill(s, a, Math.min(b, n));

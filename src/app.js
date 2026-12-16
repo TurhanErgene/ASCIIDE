@@ -14,6 +14,8 @@ import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
 import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
+import { GitView, git, gitAsync } from './git.js';
+import { DIFF_LANG } from './highlight.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
@@ -29,7 +31,7 @@ const NULL_OUT = { write() {}, columns: 80, rows: 24 };
 // The letters come from the settings file ("keys").
 // Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common),
 // and the only letters where plain Ctrl may stand in for Ctrl+Shift.
-const NO_LEGACY = new Set(['detach', 'search']);
+const NO_LEGACY = new Set(['detach', 'search', 'git']);
 const LEGACY_LETTERS = new Set(['t', 'w', 'e', 'o', 'p', 'q']);
 const CHORDS = new Set(['terminal', 'window']);
 
@@ -90,6 +92,7 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
   {explorer}              explorer (press again to go back)
   {open}              open a file by name (fuzzy search)
   {search}              search in every file; F4 / Shift+F4 step through results
+  {git}              git: changed files, diffs, stage, commit (press again to go back)
   {palette}              command palette
   {detach}              detach: leave everything running, come back with "ase"
   {quit}              quit ({quit} again or y to confirm)
@@ -101,6 +104,12 @@ Explorer
   a              new file (end with / for a folder)
   r / F2         rename                d / Del   delete (asks first)
   y              copy path             R         refresh
+
+Git ({git})
+  Up/Down j/k    move                  Enter / d  show the diff in a window
+  Space          stage / unstage       s / u      stage / unstage
+  S / U          stage / unstage all   c          commit (asks for a message)
+  o              open the file         r          refresh
 
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
@@ -189,6 +198,8 @@ export class App {
     this.search = null; // search-in-files view (kept, so F4 can step through results)
     this.searchOpen = false;
     this.copy = null; // CopyMode of the focused terminal
+    this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
+    this.git = new GitView(cwd);
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
@@ -397,6 +408,7 @@ export class App {
     else if (p.what === 'palette') this.palette = new Palette(this.commands());
     else if (p.what === 'open') this.quickOpen();
     else if (p.what === 'search') this.openSearch();
+    else if (p.what === 'git') this.toggleGit();
     else if (p.what === 'quit') this.askQuit();
     else if (p.what === 'detach') this.detach();
   }
@@ -435,6 +447,7 @@ export class App {
     }
     if (this.focus === 'explorer') {
       if (k.name === 'paste') return;
+      if (this.sideView === 'git') return this.gitKey(k);
       if (k.name === 'f4' && !k.ctrl && !k.alt) return this.stepResult(k.shift ? -1 : 1);
       const r = this.explorer.handleKey(k);
       if (r?.open) this.openFile(r.open);
@@ -1037,9 +1050,96 @@ export class App {
   }
 
   toggleExplorer() {
-    if (this.focus === 'explorer') return this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
+    if (this.focus === 'explorer' && this.sideView === 'explorer') return this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
+    this.sideView = 'explorer';
     this.sidebar = true;
     this.setFocus('explorer');
+  }
+
+  toggleGit() {
+    if (this.focus === 'explorer' && this.sideView === 'git') return this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
+    this.sideView = 'git';
+    this.sidebar = true;
+    this.setFocus('explorer');
+    this.git.refresh();
+  }
+
+  gitKey(k) {
+    const g = this.git;
+    const before = g.files();
+    const was = g.selected;
+    const next = before[g.sel + 1];
+    const r = g.handleKey(k);
+    if (!r) return;
+    const after = (res, ok) => {
+      g.refresh();
+      // keep the cursor on the file that came next, so s s s walks the list
+      const files = g.files();
+      const i = next ? files.findIndex((f) => f.path === next.path && f.staged === next.staged) : -1;
+      if (i >= 0) g.sel = i;
+      g.sel = Math.max(0, Math.min(g.sel, files.length - 1));
+      this.flash(res.ok ? ok : `! ${res.err.split('\n')[0] || 'git failed'}`);
+    };
+    switch (r.action) {
+      case 'diff': return this.showDiff(was);
+      case 'open': return this.openFile(g.abs(was));
+      case 'stage': return after(g.stage(was), `staged ${was.path}`);
+      case 'unstage': return after(g.unstage(was), `unstaged ${was.path}`);
+      case 'stageAll': return after(git(g.root, ['add', '-A']), 'staged everything');
+      case 'unstageAll': {
+        let res = git(g.root, ['reset', '-q']);
+        if (!res.ok) res = git(g.root, ['rm', '-r', '--cached', '-q', '.']);
+        return after(res, 'unstaged everything');
+      }
+      case 'commit': return this.gitCommit();
+      case 'refreshed': return this.flash('git status refreshed');
+    }
+  }
+
+  // Show a diff in a read-only window, reusing the previous diff window.
+  showDiff(e) {
+    if (!e) return;
+    const doc = new Doc({ title: `diff ${path.basename(e.path)}`, text: this.git.diff(e), readOnly: true });
+    doc.lang = DIFF_LANG;
+    doc.isDiff = true;
+    const i = this.wins.findIndex((d) => d?.isDiff);
+    if (i >= 0) {
+      this.wins[i] = doc;
+      if (i !== this.winIdx && i !== this.panes.editor?.other) this.winIdx = i;
+    } else {
+      this.placeDoc(doc);
+      if (!this.wins.includes(doc)) return;
+    }
+    this.panelMax = false;
+    this.setFocus('explorer'); // keep browsing the list; W then N scrolls the diff
+  }
+
+  gitCommit() {
+    const g = this.git;
+    g.refresh();
+    if (!g.root) return this.flash('! not a git repository');
+    if (!g.st?.staged.length) return this.flash('! nothing staged - Space or s stages a file, S stages everything');
+    const n = g.st.staged.length;
+    this.askText({
+      label: 'commit message',
+      hint: `${n} staged file${n === 1 ? '' : 's'}   Enter commit   Esc cancel`,
+      onSubmit: async (msg) => {
+        if (!msg.trim()) return this.flash('! empty message - nothing committed');
+        g.busy = 'committing...';
+        this.requestRender();
+        try {
+          const r = await gitAsync(g.root, ['commit', '-q', '-m', msg]);
+          g.busy = '';
+          g.refresh();
+          this.branch.at = 0;
+          this.flash(r.ok ? `committed: ${msg}` : `! commit failed: ${(r.err || r.out).split('\n')[0]}`);
+        } catch (e) {
+          g.busy = '';
+          this.flash(`! commit failed: ${e.message}`);
+        }
+        this.requestRender();
+      },
+    });
   }
 
   toggleSidebar() {
@@ -1101,6 +1201,9 @@ export class App {
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
       { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
+      { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
+      { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
+      { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
       { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
@@ -1230,9 +1333,12 @@ export class App {
 
   drawExplorer(r) {
     const f = this.focus === 'explorer';
+    const isGit = this.sideView === 'git';
     box(this.scr, r, f);
-    tabs(this.scr, r, [{ label: 'EXPLORER', active: true }], f, this.key('explorer'));
-    this.explorer.render(this.scr, inner(r), f);
+    const items = [{ label: 'EXPLORER', active: !isGit }, { label: 'GIT', active: isGit }];
+    tabs(this.scr, r, items, f, `${this.key('explorer')} ${this.key('git')}`);
+    if (isGit) this.git.render(this.scr, inner(r), f, (p) => this.rel(p));
+    else this.explorer.render(this.scr, inner(r), f);
   }
 
   drawEditor(r) {
@@ -1306,10 +1412,11 @@ export class App {
       [cs('explorer'), '', 'explorer', 'a new  r rename  d delete'],
       [cs('open'), '', 'open file', 'fuzzy search by name'],
       [cs('search'), '', 'search', 'in every file, F4 next result'],
+      [cs('git'), '', 'git', 'diff, stage, commit'],
       [cs('palette'), '', 'commands', 'type to filter'],
       [cs('quit'), '', 'quit', ''],
     ];
-    if (this.session) rows.splice(6, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
+    if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
     const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
     const wide = r.w >= 64;
     const rowW = wide ? 62 : 33;
@@ -1375,6 +1482,12 @@ export class App {
       if (this.copy) return this.copy.status();
       return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
     }
+    if (this.focus === 'explorer' && this.sideView === 'git') {
+      const st = this.git.st;
+      if (!st) return this.git.error || '';
+      const e = this.git.selected;
+      return `${st.staged.length} staged, ${st.changes.length} changed${e ? `    ${e.staged ? 'staged' : 'changed'}: ${e.path}` : ''}`;
+    }
     if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
     const d = this.curDoc();
     if (!d) return `Enter or Alt+${this.key('explorer')}: browse files    Alt+${this.key('terminal')} then 1-9: terminals`;
@@ -1412,7 +1525,7 @@ export class App {
       return;
     }
     const badge =
-      this.focus === 'explorer' ? ' EXPLORER '
+      this.focus === 'explorer' ? (this.sideView === 'git' ? ' GIT ' : ' EXPLORER ')
       : this.focus === 'terminal' ? ` ${this.copy ? 'COPY' : 'TERMINAL'} ${this.termIdx + 1} `
       : this.curDoc() ? ` WINDOW ${this.winIdx + 1} `
       : this.panes.editor ? ' EDITOR '
@@ -1420,8 +1533,8 @@ export class App {
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
     const k = (w) => K(this.key(w));
-    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
-    const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
+    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
+    const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
     const note = this.note && this.note.until > Date.now() ? this.note : null;

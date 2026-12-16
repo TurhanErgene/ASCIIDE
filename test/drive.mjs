@@ -318,6 +318,21 @@ const scenarios = {
     expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
   },
 
+  async git() {
+    // Looks only: never stages or commits in the repository it runs in.
+    await sleep(4000);
+    await send('\x1bg', 1200);
+    expect('git view in the sidebar', (t) => t.includes('[GIT]') && /CHANGES \(\d+\)|nothing to commit/.test(t));
+    await send(keys.down, 200);
+    await send(keys.enter, 1200);
+    snap('git view with a diff');
+    if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '8-git.json'));
+    expect('diff window opened', (t) => /\[\d:diff /.test(t) || t.includes('nothing to commit'));
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+  },
+
   async look() {
     await sleep(4000);
     snap('first screen');
