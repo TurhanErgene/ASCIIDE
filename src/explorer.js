@@ -1,0 +1,137 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { T } from './theme.js';
+import { truncate } from './width.js';
+
+// File tree of the workspace folder, read lazily as folders are expanded.
+
+function node(p, dir, depth, parent) {
+  return { path: p, name: path.basename(p) || p, dir, depth, parent, expanded: false, children: null, error: null };
+}
+
+function isDir(p) {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function load(n) {
+  try {
+    const entries = fs.readdirSync(n.path, { withFileTypes: true });
+    n.children = entries
+      .map((e) => {
+        const p = path.join(n.path, e.name);
+        return node(p, e.isDirectory() || (e.isSymbolicLink() && isDir(p)), n.depth + 1, n);
+      })
+      .sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    n.error = null;
+  } catch (e) {
+    n.children = [];
+    n.error = e.code || 'unreadable';
+  }
+}
+
+export class Explorer {
+  constructor(root) {
+    this.root = node(path.resolve(root), true, 0, null);
+    this.root.expanded = true;
+    load(this.root);
+    this.sel = 0;
+    this.top = 0;
+    this.pageH = 10;
+    this.rebuild();
+  }
+
+  rebuild() {
+    this.rows = [];
+    const walk = (n) => {
+      this.rows.push(n);
+      if (n.dir && n.expanded) for (const c of n.children) walk(c);
+    };
+    walk(this.root);
+    this.sel = Math.max(0, Math.min(this.sel, this.rows.length - 1));
+  }
+
+  get selected() {
+    return this.rows[this.sel];
+  }
+
+  toggle(n, open = !n.expanded) {
+    if (!n.dir) return;
+    if (open && !n.children) load(n);
+    n.expanded = open;
+    this.rebuild();
+  }
+
+  refresh() {
+    const keepPath = this.selected?.path;
+    const again = (n) => {
+      if (!n.dir || !n.children) return;
+      const old = new Map(n.children.map((c) => [c.name, c]));
+      load(n);
+      n.children = n.children.map((c) => {
+        const o = old.get(c.name);
+        return o && o.dir === c.dir ? Object.assign(o, { depth: c.depth }) : c;
+      });
+      for (const c of n.children) if (c.expanded) again(c);
+    };
+    again(this.root);
+    this.rebuild();
+    const i = this.rows.findIndex((r) => r.path === keepPath);
+    if (i >= 0) this.sel = i;
+  }
+
+  // Returns { open: path } when a file should be opened.
+  handleKey(k) {
+    if (k.ctrl || k.alt) return null;
+    const n = this.selected;
+    const move = (d) => {
+      this.sel = Math.max(0, Math.min(this.rows.length - 1, this.sel + d));
+    };
+    switch (k.name) {
+      case 'up': case 'k': move(-1); break;
+      case 'down': case 'j': move(1); break;
+      case 'pageup': move(-(this.pageH - 1)); break;
+      case 'pagedown': move(this.pageH - 1); break;
+      case 'home': case 'g': this.sel = k.shift && k.name === 'g' ? this.rows.length - 1 : 0; break;
+      case 'end': this.sel = this.rows.length - 1; break;
+      case 'right': case 'l':
+        if (!n.dir) return { open: n.path };
+        if (!n.expanded) this.toggle(n, true);
+        else if (n.children.length) move(1);
+        break;
+      case 'left': case 'h':
+        if (n.dir && n.expanded && n !== this.root) this.toggle(n, false);
+        else if (n.parent) this.sel = this.rows.indexOf(n.parent);
+        break;
+      case 'enter': case 'space':
+        if (!n.dir) return { open: n.path };
+        if (n !== this.root) this.toggle(n);
+        break;
+      case 'r': this.refresh(); break;
+    }
+    return null;
+  }
+
+  render(scr, r, focused) {
+    this.pageH = r.h;
+    if (this.sel < this.top) this.top = this.sel;
+    if (this.sel >= this.top + r.h) this.top = this.sel - r.h + 1;
+    this.top = Math.max(0, Math.min(this.top, Math.max(0, this.rows.length - r.h)));
+    for (let i = 0; i < r.h; i++) {
+      const n = this.rows[this.top + i];
+      if (!n) break;
+      const y = r.y + i;
+      const isSel = this.top + i === this.sel;
+      const rowStyle = isSel ? (focused ? T.sel : T.selDim) : '';
+      if (isSel) scr.fill(r.x, y, r.w, 1, ' ', rowStyle);
+      const marker = n.dir ? (n.expanded ? 'v ' : '> ') : '  ';
+      const label = ' '.repeat(Math.max(0, n.depth - 0) * 2) + marker + n.name + (n.dir ? '/' : '');
+      const st = isSel ? rowStyle : n.dir ? T.dir : T.file;
+      const used = scr.text(r.x, y, truncate(label, r.w), st);
+      if (n.error && used + 2 < r.w) scr.text(r.x + used + 1, y, truncate(`!${n.error}`, r.w - used - 1), isSel ? rowStyle : T.dim);
+    }
+  }
+}

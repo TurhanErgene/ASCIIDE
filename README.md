@@ -1,0 +1,137 @@
+# ASE - Advanced SSH Environment
+
+A VS Code-style workbench that lives entirely inside a terminal: file
+explorer, editor windows, and up to 9 real shells, drawn in plain ASCII and
+driven only from the keyboard. Run it on any box you can SSH into.
+
+```
+ ASE  Advanced SSH Environment                                               you@server  ~/code/ASE
++-[EXPLORER]-------- E ++-[WELCOME]--------------------------------------------------------- W 1-9 +
+|v ASE/                ||                                                                          |
+|  > bin/              ||                             _     ____   _____                           |
+|  > node_modules/     ||                            / \   / ___| | ____|                          |
+|  > src/              ||                           / _ \  \___ \ |  _|                            |
+|  > test/             ||                          / ___ \  ___) || |___                           |
+|    .gitignore        ||                         /_/   \_\|____/ |_____|                          |
+|    package-lock.json ||                                                                          |
+|    package.json      ||      Ctrl+Shift+T 1-9  terminals  n new  x close  m max  h hide          |
+|    README.md         ||      Ctrl+Shift+W 1-9  windows    x close  < > cycle                     |
+|                      ||      Ctrl+Shift+E      explorer   arrows move, Enter opens               |
+|                      ||      Ctrl+Shift+P      commands   type to filter                         |
+|                      ||      Ctrl+Shift+Q      quit                                              |
+|                      ||                                                                          |
+|                      ||            Alt+<key> works too, wherever Ctrl+Shift is taken             |
+|                      ||                                                                          |
+|                      |+--------------------------------------------------------------------------+
+|                      |+=[1:powershell]==================================================== T 1-9 +
+|                      ||PS C:\Users\you\Desktop\ASE>                                              |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
+|                      ||                                                                          |
++----------------------++==========================================================================+
+ TERMINAL 1  powershell                        kbd:legacy  Alt+ T term W win E files P cmds Q quit
+```
+
+## Run it
+
+Needs Node.js 18+.
+
+```sh
+npm install
+npm start                 # workspace = current folder
+node bin/ase.js ~/project # or open a specific folder
+```
+
+`npm install -g .` (or `npm link`) puts an `ase` command on your PATH.
+
+On a server: copy the folder over (without `node_modules`), then
+`npm install` there. The PTY library ships prebuilt binaries for Linux,
+macOS and Windows (x64 and arm64), so no compiler is needed. Start it with
+`ssh -t you@server ase ~/project`.
+
+## Keys
+
+Every global key is **Ctrl+Shift+<key>** or **Alt+<key>**: the two are
+interchangeable.
+
+| Keys | Does |
+| --- | --- |
+| `T` then `1`-`9` | go to terminal N (an empty slot starts a new shell) |
+| `T` then `n` / `x` | new terminal / close terminal |
+| `T` then `m` / `h` | maximize the terminal panel / show or hide it |
+| `T` then `<` `>` | previous / next terminal |
+| `W` then `1`-`9` | go to editor window N |
+| `W` then `x` | close the window (asks if unsaved) |
+| `W` then `<` `>` | previous / next window |
+| `E` | explorer; press again to go back |
+| `P` | command palette (type to filter) |
+| `Q` | quit (`Q` again or `y` confirms) |
+| `Esc` | cancel a pending `T` / `W` |
+
+While a `T` or `W` is pending, the status bar lists what each key does and
+which slots are open.
+
+- **Explorer:** arrows or `j`/`k`, `Right`/`l` expand or open, `Left`/`h`
+  collapse or go to the parent, `Enter` opens, `r` refreshes.
+- **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Tab` /
+  `Shift+Tab` indent, `Ctrl+Left/Right` by word, `Ctrl+Home/End`, `PgUp/PgDn`.
+- **Terminal:** every key goes to the shell. `Shift+PgUp/PgDn` scrolls back.
+
+The palette's **Help: Keyboard reference** opens this list as a window.
+
+## Why Alt also works: Ctrl+Shift and terminals
+
+Two things get in the way of Ctrl+Shift+T inside a terminal:
+
+1. **Your terminal app may keep it.** Windows Terminal, GNOME Terminal,
+   kitty and most others use Ctrl+Shift+T for "new tab" and Ctrl+Shift+W
+   for "close tab/pane". Over SSH, closing the pane ends your session. Alt+T
+   and Alt+W always reach ASE. To use Ctrl+Shift instead, unbind the keys
+   in your terminal. In Windows Terminal, add this to `settings.json`:
+
+   ```json
+   "keybindings": [
+     { "id": null, "keys": "ctrl+shift+t" },
+     { "id": null, "keys": "ctrl+shift+w" },
+     { "id": null, "keys": "ctrl+shift+p" }
+   ]
+   ```
+
+2. **Classic terminals can't tell Ctrl+Shift+T from Ctrl+T.** Both send the
+   same byte. ASE asks the terminal for the
+   [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
+   on startup (kitty, WezTerm, foot, Ghostty, recent iTerm2 and others support
+   it). The status bar shows `kbd:kitty` when it is on: then Ctrl+Shift+T is
+   exact and plain Ctrl+T / Ctrl+W go to your shell. With `kbd:legacy`,
+   Ctrl+T and Ctrl+W count as the chord keys:
+   - outside a shell (explorer, editor) they act like Ctrl+Shift.
+   - inside a shell they wait for a digit. Any other key is passed through
+     to the shell with them, so Ctrl+W still deletes a word in bash (it lands
+     when you type the next key).
+
+## Settings
+
+| Variable | Effect |
+| --- | --- |
+| `ASE_SHELL` | shell for new terminals (default `$SHELL`, or PowerShell on Windows) |
+| `NO_COLOR` | draw without colour (focus still shows as `=` borders) |
+| `ASE_KEYLOG=file` | append every key ASE receives to `file`, to debug what your terminal sends |
+
+## Develop
+
+```sh
+npm test            # parser, editor and chord-logic tests
+npm run e2e         # runs ASE inside a pseudo-terminal and types at it
+node test/drive.mjs look 120 40    # print one screen at a given size
+```
+
+Code map: `src/app.js` (layout, focus, chords), `src/input.js` (key parsing
+and re-encoding), `src/screen.js` (diffing cell renderer), `src/terminal.js`
+(shell + xterm.js emulator), `src/explorer.js`, `src/editor.js`,
+`src/palette.js`.

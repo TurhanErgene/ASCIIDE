@@ -1,0 +1,815 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Screen } from './screen.js';
+import { createInputParser, encodeForPty, keyLabel } from './input.js';
+import { T } from './theme.js';
+import { box, inner, tabs } from './ui.js';
+import { Explorer } from './explorer.js';
+import { Doc } from './editor.js';
+import { TermSession } from './terminal.js';
+import { Palette } from './palette.js';
+import { strWidth, truncate } from './width.js';
+
+export const VERSION = '0.1.0';
+const SLOTS = 9;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// alt screen, no autowrap, hide cursor, bracketed paste, kitty keyboard
+// protocol (disambiguate), then ask whether kitty mode stuck + device attrs.
+const ENTER_SCREEN = '\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?2004h\x1b[>1u\x1b[?u\x1b[c';
+const LEAVE_SCREEN = '\x1b[<u\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l';
+
+// Global keys: Ctrl+Shift+<key>, or Alt+<key> wherever Ctrl+Shift can't get through.
+const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', p: 'palette', q: 'quit' };
+const CHORDS = new Set(['terminal', 'window']);
+
+// After the T or W prefix: a digit picks slot 1-9, these keys do the rest.
+const cycleT = (d) => (a) => a.cycleTerminal(d);
+const cycleW = (d) => (a) => a.cycleWindow(d);
+const TERM_KEYS = {
+  n: (a) => a.newTerminal(),
+  x: (a) => a.closeTerminal(),
+  m: (a) => a.toggleMax(),
+  h: (a) => a.togglePanel(),
+  t: (a) => a.focusTerminal(),
+  enter: (a) => a.focusTerminal(),
+  again: (a) => a.focusTerminal(),
+  left: cycleT(-1), right: cycleT(1), '<': cycleT(-1), '>': cycleT(1), ',': cycleT(-1), '.': cycleT(1),
+};
+const WIN_KEYS = {
+  x: (a) => a.closeWindow(),
+  w: (a) => a.focusEditor(),
+  enter: (a) => a.focusEditor(),
+  again: (a) => a.focusEditor(),
+  e: (a) => a.toggleExplorer(),
+  left: cycleW(-1), right: cycleW(1), '<': cycleW(-1), '>': cycleW(1), ',': cycleW(-1), '.': cycleW(1),
+};
+
+const ART = [
+  '    _     ____   _____ ',
+  '   / \\   / ___| | ____|',
+  '  / _ \\  \\___ \\ |  _|  ',
+  ' / ___ \\  ___) || |___ ',
+  '/_/   \\_\\|____/ |_____|',
+];
+const TAGLINE = 'A d v a n c e d   S S H   E n v i r o n m e n t';
+
+const HELP = `ASE ${VERSION} - keyboard reference
+==================================
+
+Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
+
+  T  then 1-9    go to terminal N (an empty slot starts a new shell)
+     then n      new terminal          then x    close terminal
+     then m      maximize panel        then h    show / hide panel
+     then < >    previous / next       then t    focus terminal
+  W  then 1-9    go to window N
+     then x      close window          then < >  previous / next
+     then w      focus editor          then e    focus explorer
+  E              explorer (press again to go back)
+  P              command palette
+  Q              quit (Q again or y to confirm)
+  Esc            cancel a pending T / W
+
+Explorer
+  Up/Down j/k    move                  Right/l   expand / open
+  Left/h         collapse / parent     Enter     open file, toggle folder
+  PgUp/PgDn      page                  r         refresh
+
+Editor windows
+  Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
+  Ctrl+Left/Right by word    Ctrl+Home/End top/bottom    PgUp/PgDn page
+
+Terminals
+  Every key goes to the shell.   Shift+PgUp / Shift+PgDn scrollback.
+
+Why Alt?
+  Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
+  Ctrl+Shift+T and Ctrl+Shift+W for their own tabs, so ASE never sees them.
+  Use Alt+T / Alt+W, or unbind those keys in your terminal's settings.
+  Without the kitty keyboard protocol a terminal sends the same byte for
+  Ctrl+T and Ctrl+Shift+T. In a shell ASE then waits for a digit after
+  Ctrl+T / Ctrl+W, and passes any other key on to the shell with it.
+`;
+
+// Markup for key hints in the status bar: K('x') renders highlighted.
+const K = (s) => `\u0001${s}\u0002`;
+
+function whoLabel(cwd) {
+  let user = 'user';
+  try {
+    user = os.userInfo().username;
+  } catch {
+    /* some containers have no passwd entry */
+  }
+  const home = os.homedir();
+  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const dir = home && norm(cwd).startsWith(norm(home)) ? '~' + cwd.slice(home.length) : cwd;
+  return `${user}@${os.hostname()}  ${dir.replace(/\\/g, '/')}`;
+}
+
+export class App {
+  constructor({ cwd, input = process.stdin, output = process.stdout }) {
+    this.cwd = cwd;
+    this.input = input;
+    this.output = output;
+    this.scr = new Screen((s) => output.write(s));
+    this.explorer = new Explorer(cwd);
+    this.terms = new Array(SLOTS).fill(null);
+    this.termIdx = 0;
+    this.wins = new Array(SLOTS).fill(null);
+    this.winIdx = 0;
+    this.focus = 'terminal';
+    this.prevFocus = 'editor';
+    this.sidebar = true;
+    this.panel = true;
+    this.panelMax = false;
+    this.chord = null; // pending T / W prefix
+    this.palette = null;
+    this.prompt = null;
+    this.note = null;
+    this.kbd = 'detecting'; // 'kitty' when Ctrl+Shift is reported exactly, else 'legacy'
+    this.renderTimer = null;
+    this.lastRender = 0;
+    this.exiting = false;
+    this.who = whoLabel(cwd);
+    this.keylog = process.env.ASE_KEYLOG || null; // debug: append every parsed key to this file
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  start() {
+    this.parser = createInputParser((k) => this.safe(() => this.onKey(k)));
+    this.input.setRawMode(true);
+    this.input.setEncoding('utf8');
+    this.input.on('data', (d) => this.parser.feed(d));
+    this.input.resume();
+    this.output.write(ENTER_SCREEN);
+    this.output.on('resize', () => this.safe(() => this.resize()));
+    process.on('SIGHUP', () => this.exit(0));
+    process.on('SIGTERM', () => this.exit(0));
+    process.on('uncaughtException', (e) => this.crash(e));
+    this.scr.resize(this.output.columns || 80, this.output.rows || 24);
+    this.newTerminal(0);
+    this.renderNow();
+    setTimeout(() => {
+      if (this.kbd === 'detecting') {
+        this.kbd = 'legacy';
+        this.requestRender();
+      }
+    }, 1500);
+  }
+
+  safe(fn) {
+    try {
+      fn();
+    } catch (e) {
+      this.crash(e);
+    }
+  }
+
+  resize() {
+    this.scr.resize(this.output.columns || 80, this.output.rows || 24);
+    this.renderNow();
+  }
+
+  restore() {
+    this.parser?.destroy();
+    try {
+      this.output.write(LEAVE_SCREEN);
+    } catch {
+      /* terminal already gone */
+    }
+    try {
+      this.input.setRawMode(false);
+    } catch {
+      /* not a TTY any more */
+    }
+  }
+
+  exit(code = 0) {
+    if (this.exiting) return;
+    this.exiting = true;
+    for (const t of this.terms) t?.kill();
+    this.restore();
+    process.exit(code);
+  }
+
+  crash(e) {
+    if (this.exiting) return;
+    this.exiting = true;
+    for (const t of this.terms) t?.kill();
+    this.restore();
+    process.stderr.write(`ase crashed: ${e?.stack || e}\n`);
+    process.exit(1);
+  }
+
+  // ---------------------------------------------------------------- keys
+
+  onKey(k) {
+    if (this.keylog) {
+      const { name, ctrl, alt, shift, legacy, enhanced, raw } = k;
+      fs.appendFileSync(this.keylog, JSON.stringify({ name, ctrl, alt, shift, legacy, enhanced, raw, kbd: this.kbd }) + '\n');
+    }
+    if (k.response) return this.onResponse(k);
+    if (this.prompt) {
+      if (this.prompt.onKey(k)) this.prompt = null;
+    } else if (this.palette) {
+      const r = this.palette.handleKey(k);
+      if (r?.close) {
+        this.palette = null;
+        r.run?.run();
+      }
+    } else if (this.chord) {
+      this.onChordKey(k);
+    } else {
+      const p = this.matchPrefix(k);
+      if (p) this.onPrefix(p);
+      else this.routeKey(k);
+    }
+    this.requestRender();
+  }
+
+  onResponse(k) {
+    if (k.name === '@kitty-flags') this.kbd = 'kitty';
+    else if (k.name === '@da1' && this.kbd === 'detecting') this.kbd = 'legacy';
+    this.requestRender();
+  }
+
+  inShell() {
+    return this.focus === 'terminal' && !!this.curTerm();
+  }
+
+  // Is this key one of the global prefixes (T W E P Q)?
+  matchPrefix(k) {
+    const what = Object.hasOwn(PREFIX, k.name) ? PREFIX[k.name] : null;
+    if (!what) return null;
+    if (k.alt && !k.ctrl) return { what };
+    if (k.ctrl && k.shift && !k.alt) return { what };
+    // A classic terminal sends Ctrl+T for Ctrl+Shift+T. Outside a shell that
+    // is unambiguous enough; inside one, only T and W listen, with passthrough.
+    if (k.ctrl && !k.shift && !k.alt && k.legacy && this.kbd !== 'kitty') {
+      if (!this.inShell()) return { what };
+      if (CHORDS.has(what)) return { what, passthrough: k };
+    }
+    return null;
+  }
+
+  onPrefix(p) {
+    if (CHORDS.has(p.what)) this.chord = p;
+    else if (p.what === 'explorer') this.toggleExplorer();
+    else if (p.what === 'palette') this.palette = new Palette(this.commands());
+    else if (p.what === 'quit') this.askQuit();
+  }
+
+  onChordKey(k) {
+    const c = this.chord;
+    this.chord = null;
+    const plain = !k.ctrl && !k.alt;
+    if (plain && k.name === 'escape') return;
+    const digit = plain && /^[1-9]$/.test(k.name) ? Number(k.name) : 0;
+    if (digit) return c.what === 'terminal' ? this.selectTerminal(digit - 1) : this.selectWindow(digit - 1);
+    if (c.passthrough) {
+      // It was a plain Ctrl+T / Ctrl+W for the shell after all: deliver both keys.
+      const t = this.curTerm();
+      if (t) t.send(encodeForPty(c.passthrough));
+      return this.onKey(k);
+    }
+    const again = this.matchPrefix(k)?.what === c.what;
+    const act = (c.what === 'terminal' ? TERM_KEYS : WIN_KEYS)[again ? 'again' : plain ? k.name : ''];
+    if (act) return act(this);
+    this.flash(`${c.what === 'terminal' ? 'T' : 'W'} then ${keyLabel(k)}: nothing bound to that`);
+  }
+
+  routeKey(k) {
+    if (this.focus === 'terminal') {
+      const t = this.curTerm();
+      if (!t) return;
+      if (k.name === 'paste') {
+        t.scrollToBottom();
+        return t.paste(k.text);
+      }
+      if (k.shift && !k.ctrl && !k.alt && (k.name === 'pageup' || k.name === 'pagedown')) return t.scroll(k.name === 'pageup' ? -1 : 1);
+      t.scrollToBottom();
+      return t.send(encodeForPty(k, { appCursor: t.appCursor }));
+    }
+    if (this.focus === 'explorer') {
+      if (k.name === 'paste') return;
+      const r = this.explorer.handleKey(k);
+      if (r?.open) this.openFile(r.open);
+      return;
+    }
+    const d = this.curDoc();
+    if (!d) {
+      if (k.name === 'enter') this.toggleExplorer();
+      return;
+    }
+    const msg = d.handleKey(k, this.editorPageH());
+    if (msg) this.flash(msg);
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  curTerm() {
+    return this.terms[this.termIdx];
+  }
+
+  curDoc() {
+    return this.wins[this.winIdx];
+  }
+
+  setFocus(f) {
+    if (f !== this.focus) {
+      this.prevFocus = this.focus;
+      this.focus = f;
+    }
+  }
+
+  flash(text) {
+    const error = text.startsWith('! ');
+    this.note = { text: error ? text.slice(2) : text, error, until: Date.now() + 3500 };
+    setTimeout(() => this.requestRender(), 3600);
+  }
+
+  ask(text, onKey) {
+    this.prompt = { text, onKey };
+  }
+
+  selectTerminal(i) {
+    this.panel = true;
+    if (this.terms[i]) this.termIdx = i;
+    else return this.newTerminal(i);
+    this.setFocus('terminal');
+  }
+
+  newTerminal(slot = this.terms.findIndex((t) => !t)) {
+    if (slot < 0) return this.flash('! all 9 terminal slots are in use');
+    this.panel = true;
+    const { cols, rows } = this.termSize();
+    try {
+      this.terms[slot] = new TermSession({
+        cols,
+        rows,
+        cwd: this.cwd,
+        onUpdate: () => this.requestRender(),
+        onExit: (s, code) => this.onTermExit(s, code),
+      });
+    } catch (e) {
+      return this.flash(`! could not start a shell: ${e.message}`);
+    }
+    this.termIdx = slot;
+    this.setFocus('terminal');
+  }
+
+  closeTerminal() {
+    const t = this.curTerm();
+    if (!t) return this.flash('no terminal to close');
+    this.terms[this.termIdx] = null;
+    t.dispose();
+    this.flash(`terminal ${this.termIdx + 1} closed`);
+    this.pickTerminal();
+  }
+
+  onTermExit(s, code) {
+    const i = this.terms.indexOf(s);
+    if (i < 0) return;
+    this.terms[i] = null;
+    s.dispose();
+    this.flash(`terminal ${i + 1} exited${code ? ` with code ${code}` : ''}`);
+    if (i === this.termIdx) this.pickTerminal();
+    this.requestRender();
+  }
+
+  // After a terminal goes away: move to the nearest open slot.
+  pickTerminal() {
+    const order = [...Array(SLOTS).keys()].sort((a, b) => Math.abs(a - this.termIdx) - Math.abs(b - this.termIdx) || a - b);
+    const i = order.find((j) => this.terms[j]);
+    if (i !== undefined) return void (this.termIdx = i);
+    this.panelMax = false;
+    if (this.focus === 'terminal') this.setFocus('editor');
+  }
+
+  focusTerminal() {
+    if (!this.curTerm()) this.pickTerminal();
+    if (!this.curTerm()) return this.newTerminal();
+    this.panel = true;
+    this.setFocus('terminal');
+  }
+
+  cycleTerminal(d) {
+    const open = this.terms.map((t, i) => (t ? i : -1)).filter((i) => i >= 0);
+    if (!open.length) return this.flash('no terminals open');
+    const pos = open.indexOf(this.termIdx);
+    this.selectTerminal(open[(pos + d + open.length) % open.length]);
+  }
+
+  toggleMax() {
+    this.panel = true;
+    this.panelMax = !this.panelMax;
+    if (this.panelMax) this.focusTerminal();
+  }
+
+  togglePanel() {
+    this.panel = !this.panel;
+    this.panelMax = false;
+    if (this.panel) this.focusTerminal();
+    else if (this.focus === 'terminal') this.setFocus('editor');
+  }
+
+  selectWindow(i) {
+    if (!this.wins[i]) return this.flash(`window ${i + 1} is empty - open a file from the explorer (E)`);
+    this.winIdx = i;
+    this.panelMax = false;
+    this.setFocus('editor');
+  }
+
+  focusEditor() {
+    this.panelMax = false;
+    this.setFocus('editor');
+  }
+
+  cycleWindow(d) {
+    const open = this.wins.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
+    if (!open.length) return this.flash('no windows open');
+    const pos = open.indexOf(this.winIdx);
+    this.selectWindow(open[(pos + d + open.length) % open.length]);
+  }
+
+  placeDoc(doc) {
+    const slot = this.wins.findIndex((d) => !d);
+    if (slot < 0) return this.flash('! all 9 windows are in use - close one with W then x');
+    this.wins[slot] = doc;
+    this.selectWindow(slot);
+  }
+
+  openFile(p) {
+    const have = this.wins.findIndex((d) => d && d.file === p);
+    if (have >= 0) return this.selectWindow(have);
+    let doc;
+    try {
+      doc = Doc.load(p);
+    } catch (e) {
+      return this.flash(`! cannot open ${path.basename(p)}: ${e.code || e.message}`);
+    }
+    this.placeDoc(doc);
+  }
+
+  openHelp() {
+    const have = this.wins.findIndex((d) => d && d.title === 'keys' && !d.file);
+    if (have >= 0) return this.selectWindow(have);
+    this.placeDoc(new Doc({ title: 'keys', text: HELP, readOnly: true }));
+  }
+
+  closeWindow() {
+    const d = this.curDoc();
+    if (!d) return this.flash('no window to close');
+    const close = () => {
+      this.wins[this.winIdx] = null;
+      const i = this.wins.findIndex(Boolean);
+      if (i >= 0) this.winIdx = i;
+      this.flash(`closed ${d.title}`);
+    };
+    if (!d.dirty) return close();
+    this.ask(`${d.title} has unsaved changes:   s save   d discard   esc cancel`, (k) => {
+      if (k.name === 's') {
+        try {
+          d.save();
+          close();
+        } catch (e) {
+          this.flash(`! ${e.message}`);
+        }
+        return true;
+      }
+      if (k.name === 'd') {
+        close();
+        return true;
+      }
+      return k.name === 'escape' || k.name === 'n';
+    });
+  }
+
+  save() {
+    const d = this.curDoc();
+    if (!d) return this.flash('no window to save');
+    try {
+      d.save();
+      this.flash(`saved ${d.title}`);
+    } catch (e) {
+      this.flash(`! ${e.message}`);
+    }
+  }
+
+  toggleExplorer() {
+    if (this.focus === 'explorer') return this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
+    this.sidebar = true;
+    this.setFocus('explorer');
+  }
+
+  toggleSidebar() {
+    this.sidebar = !this.sidebar;
+    if (this.sidebar) this.setFocus('explorer');
+    else if (this.focus === 'explorer') this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
+  }
+
+  askQuit() {
+    const dirty = this.wins.filter((d) => d?.dirty).length;
+    const shells = this.terms.filter(Boolean).length;
+    const parts = [];
+    if (dirty) parts.push(`${dirty} unsaved window${dirty > 1 ? 's' : ''}`);
+    if (shells) parts.push(`${shells} shell${shells > 1 ? 's' : ''}`);
+    this.ask(`Quit ASE${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes   n no`, (k) => {
+      if (k.name === 'y' || this.matchPrefix(k)?.what === 'quit') {
+        this.exit(0);
+        return true;
+      }
+      return k.name === 'n' || k.name === 'escape';
+    });
+  }
+
+  commands() {
+    const P = this.kbd === 'kitty' ? 'C-S-' : 'Alt+';
+    return [
+      { label: 'Terminal: New terminal', keys: `${P}T n`, run: () => this.newTerminal() },
+      { label: 'Terminal: Close terminal', keys: `${P}T x`, run: () => this.closeTerminal() },
+      { label: 'Terminal: Focus terminal', keys: `${P}T t`, run: () => this.focusTerminal() },
+      { label: 'Terminal: Maximize / restore panel', keys: `${P}T m`, run: () => this.toggleMax() },
+      { label: 'Terminal: Show / hide panel', keys: `${P}T h`, run: () => this.togglePanel() },
+      { label: 'Terminal: Next terminal', keys: `${P}T >`, run: () => this.cycleTerminal(1) },
+      { label: 'Terminal: Previous terminal', keys: `${P}T <`, run: () => this.cycleTerminal(-1) },
+      { label: 'Window: Focus editor', keys: `${P}W w`, run: () => this.focusEditor() },
+      { label: 'Window: Close window', keys: `${P}W x`, run: () => this.closeWindow() },
+      { label: 'Window: Next window', keys: `${P}W >`, run: () => this.cycleWindow(1) },
+      { label: 'Window: Previous window', keys: `${P}W <`, run: () => this.cycleWindow(-1) },
+      { label: 'File: Save', keys: 'Ctrl+S', run: () => this.save() },
+      { label: 'View: Explorer', keys: `${P}E`, run: () => this.toggleExplorer() },
+      { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
+      { label: 'Explorer: Refresh', keys: 'r', run: () => this.explorer.refresh() },
+      { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
+      { label: 'ASE: Quit', keys: `${P}Q`, run: () => this.askQuit() },
+    ];
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  layout() {
+    const W = this.scr.cols;
+    const H = this.scr.rows;
+    const y = 1;
+    const h = H - 2;
+    const L = { side: null, editor: null, panel: null };
+    let sw = 0;
+    if (this.sidebar) sw = W < 70 ? (this.focus === 'explorer' ? W : 0) : clamp(Math.round(W * 0.22), 24, 36);
+    if (sw) L.side = { x: 0, y, w: sw, h };
+    const rx = sw;
+    const rw = W - sw;
+    if (rw < 10) return L;
+    const ph = !this.panel ? 0 : this.panelMax ? h : clamp(Math.round(h * 0.4), 5, h - 5);
+    const eh = h - ph;
+    if (eh > 0) L.editor = { x: rx, y, w: rw, h: eh };
+    if (ph > 0) L.panel = { x: rx, y: y + eh, w: rw, h: ph };
+    return L;
+  }
+
+  termSize() {
+    const p = this.layout().panel;
+    return p ? { cols: Math.max(2, p.w - 2), rows: Math.max(1, p.h - 2) } : { cols: 80, rows: 24 };
+  }
+
+  editorPageH() {
+    const e = this.layout().editor;
+    return e ? Math.max(1, e.h - 2) : 10;
+  }
+
+  fixFocus() {
+    if (!this.wins[this.winIdx]) {
+      const i = this.wins.findIndex(Boolean);
+      if (i >= 0) this.winIdx = i;
+    }
+    if (!this.terms[this.termIdx]) {
+      const i = this.terms.findIndex(Boolean);
+      if (i >= 0) this.termIdx = i;
+    }
+    if (this.focus === 'terminal' && (!this.curTerm() || !this.panel)) {
+      this.panelMax = false;
+      this.focus = 'editor';
+    }
+    if (this.focus === 'explorer' && !this.sidebar) this.focus = 'editor';
+    if (this.focus === 'editor' && this.panelMax) this.panelMax = false;
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  requestRender() {
+    if (this.renderTimer || this.exiting) return;
+    const wait = Math.max(0, 16 - (Date.now() - this.lastRender));
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = null;
+      this.safe(() => this.renderNow());
+    }, wait);
+  }
+
+  renderNow() {
+    if (this.exiting) return;
+    this.lastRender = Date.now();
+    const scr = this.scr;
+    scr.clear();
+    const W = scr.cols;
+    const H = scr.rows;
+    if (W < 40 || H < 12) {
+      scr.text(0, 0, truncate(`ASE needs at least 40x12 (now ${W}x${H})`, W), T.error);
+      return scr.flush(null);
+    }
+    this.fixFocus();
+    const L = this.layout();
+    if (L.panel) for (const t of this.terms) t?.resize(L.panel.w - 2, L.panel.h - 2);
+    this.drawTitle(W);
+    let cursor = null;
+    if (L.side) this.drawExplorer(L.side);
+    if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
+    if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
+    this.drawStatus(W, H);
+    if (this.palette) cursor = this.palette.render(scr);
+    else if (this.prompt || this.chord) cursor = null;
+    scr.flush(cursor);
+  }
+
+  drawTitle(W) {
+    const s = this.scr;
+    s.fill(0, 0, W, 1, ' ', T.bar);
+    let x = s.text(0, 0, ' ASE ', T.brand);
+    x += s.text(x, 0, ' Advanced SSH Environment', T.bar);
+    const room = W - x - 3;
+    if (room > 8) {
+      const r = truncate(this.who, room) + ' ';
+      s.text(W - strWidth(r), 0, r, T.barDim);
+    }
+  }
+
+  drawExplorer(r) {
+    const f = this.focus === 'explorer';
+    box(this.scr, r, f);
+    tabs(this.scr, r, [{ label: 'EXPLORER', active: true }], f, 'E');
+    this.explorer.render(this.scr, inner(r), f);
+  }
+
+  drawEditor(r) {
+    const f = this.focus === 'editor';
+    box(this.scr, r, f);
+    const items = [];
+    this.wins.forEach((d, i) => {
+      if (d) items.push({ label: `${i + 1}:${d.title}${d.dirty ? '*' : ''}`, active: i === this.winIdx });
+    });
+    tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, 'W 1-9');
+    const d = this.curDoc();
+    if (d) return d.render(this.scr, inner(r), f);
+    this.drawWelcome(inner(r));
+    return null;
+  }
+
+  drawPanel(r) {
+    const f = this.focus === 'terminal';
+    box(this.scr, r, f);
+    const items = [];
+    this.terms.forEach((t, i) => {
+      if (t) items.push({ label: `${i + 1}:${t.label}`, active: i === this.termIdx });
+    });
+    const t = this.curTerm();
+    const back = t?.scrolledBack || 0;
+    tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, back ? `scrollback -${back}` : 'T 1-9');
+    const ir = inner(r);
+    if (!t) {
+      const msg = 'no terminal open - Ctrl+Shift+T (or Alt+T) then 1';
+      this.scr.text(ir.x + Math.max(0, Math.floor((ir.w - msg.length) / 2)), ir.y + Math.floor(ir.h / 2), truncate(msg, ir.w), T.dim);
+      return null;
+    }
+    t.render(this.scr, ir);
+    if (!f) return null;
+    const c = t.cursor();
+    return c ? { x: ir.x + c.x, y: ir.y + c.y } : null;
+  }
+
+  drawWelcome(r) {
+    const s = this.scr;
+    const rows = [
+      ['Ctrl+Shift+T', '1-9', 'terminals', 'n new  x close  m max  h hide'],
+      ['Ctrl+Shift+W', '1-9', 'windows', 'x close  < > cycle'],
+      ['Ctrl+Shift+E', '', 'explorer', 'arrows move, Enter opens'],
+      ['Ctrl+Shift+P', '', 'commands', 'type to filter'],
+      ['Ctrl+Shift+Q', '', 'quit', ''],
+    ];
+    const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
+    const wide = r.w >= 64;
+    const rowW = wide ? 62 : 33;
+    const showArt = r.h >= ART.length + rows.length + 3 && r.w >= 26;
+    const showTag = showArt && r.h >= ART.length + rows.length + 6;
+    const total = (showArt ? ART.length + 1 : 0) + (showTag ? 2 : 0) + rows.length + 2;
+    let y = r.y + Math.max(0, Math.floor((r.h - total) / 2));
+    const center = (w) => r.x + Math.max(0, Math.floor((r.w - w) / 2));
+    if (showArt) {
+      for (const l of ART) s.text(center(l.length), y++, l, T.art);
+      y++;
+    }
+    if (showTag) {
+      const tag = r.w >= TAGLINE.length + 2 ? TAGLINE : 'Advanced SSH Environment';
+      s.text(center(tag.length), y++, tag, T.text);
+      y++;
+    }
+    const x0 = center(rowW);
+    for (const [key, arg, name, more] of rows) {
+      if (y >= r.y + r.h) break;
+      let x = x0;
+      x += s.text(x, y, key.padEnd(13), T.key, r.x + r.w - x);
+      x += s.text(x, y, arg.padEnd(5), T.key, r.x + r.w - x);
+      x += s.text(x, y, name.padEnd(11), T.text, r.x + r.w - x);
+      if (wide) s.text(x, y, more, T.dim, r.x + r.w - x);
+      y++;
+    }
+    y++;
+    if (y < r.y + r.h) s.text(center(Math.min(footer.length, r.w)), y, truncate(footer, r.w), T.dim);
+  }
+
+  // Draw text containing K() key markers; returns columns used.
+  drawHint(x, y, maxW, markup, base = T.bar) {
+    let used = 0;
+    let key = false;
+    for (const part of markup.split(/([\u0001\u0002])/)) {
+      if (part === '\u0001') key = true;
+      else if (part === '\u0002') key = false;
+      else if (part) used += this.scr.text(x + used, y, part, key ? T.barKey : base, maxW - used);
+    }
+    return used;
+  }
+
+  hintWidth(markup) {
+    return strWidth(markup.replace(/[\u0001\u0002]/g, ''));
+  }
+
+  chordHint(c) {
+    const tail = ` ${K('esc')} cancel, any other key goes to the shell`;
+    if (c.what === 'terminal') {
+      const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${t.label}` : '')).filter(Boolean).join(' ');
+      const free = this.terms.some((t) => !t) ? `  ${K('1-9')} empty = new shell ` : ' ';
+      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('m')} max ${K('h')} hide ${K('<')}${K('>')} cycle ${K('esc')}`);
+    }
+    const open = this.wins.map((d, i) => (d ? `${K(i + 1)}:${d.title}` : '')).filter(Boolean).join(' ') || 'no windows open yet';
+    return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('<')}${K('>')} cycle ${K('w')} editor ${K('e')} explorer ${K('esc')}`);
+  }
+
+  context() {
+    if (this.focus === 'terminal') {
+      const t = this.curTerm();
+      if (!t) return '';
+      return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
+    }
+    if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
+    const d = this.curDoc();
+    if (!d) return 'Enter or Ctrl+Shift+E: browse files    Ctrl+Shift+T then 1-9: terminals';
+    return `${d.file ? this.rel(d.file) : d.title}${d.dirty ? ' *' : ''}    ${d.status()}`;
+  }
+
+  rel(p) {
+    const r = path.relative(this.cwd, p);
+    if (!r) return '.';
+    return (r.startsWith('..') || path.isAbsolute(r) ? p : r).replace(/\\/g, '/');
+  }
+
+  drawStatus(W, H) {
+    const s = this.scr;
+    const y = H - 1;
+    s.fill(0, y, W, 1, ' ', T.bar);
+    if (this.prompt) {
+      const x = s.text(0, y, ' ? ', T.chord);
+      s.text(x + 1, y, truncate(this.prompt.text, W - x - 2), T.flash);
+      return;
+    }
+    if (this.chord) {
+      const x = s.text(0, y, this.chord.what === 'terminal' ? ' T > ' : ' W > ', T.chord);
+      this.drawHint(x + 1, y, W - x - 2, this.chordHint(this.chord));
+      return;
+    }
+    const badge =
+      this.focus === 'explorer' ? ' EXPLORER '
+      : this.focus === 'terminal' ? ` TERMINAL ${this.termIdx + 1} `
+      : this.curDoc() ? ` WINDOW ${this.winIdx + 1} `
+      : ' WELCOME ';
+    let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
+    const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
+    const long = `${P} ${K('T')} term ${K('W')} win ${K('E')} files ${K('P')} cmds ${K('Q')} quit  `;
+    const short = `${P}${K('T')}${K('W')}${K('E')}${K('P')}${K('Q')} `;
+    const kbd = `kbd:${this.kbd}  `;
+    let rw = 0;
+    if (W - x > this.hintWidth(long) + kbd.length + 30) {
+      rw = kbd.length + this.hintWidth(long);
+      const rx = W - rw;
+      s.text(rx, y, kbd, T.barDim);
+      this.drawHint(rx + kbd.length, y, rw - kbd.length, long);
+    } else if (W - x > this.hintWidth(short) + 24) {
+      rw = this.hintWidth(short);
+      this.drawHint(W - rw, y, rw, short);
+    }
+    const note = this.note && this.note.until > Date.now() ? this.note : null;
+    const text = note ? note.text : this.context();
+    s.text(x, y, truncate(text, Math.max(0, W - x - rw - 1)), note ? (note.error ? T.error : T.flash) : T.bar);
+  }
+}
