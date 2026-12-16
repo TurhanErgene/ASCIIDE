@@ -12,18 +12,19 @@ import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
 import { listFiles, forgetFiles, gitBranch } from './files.js';
 import { strWidth, truncate } from './width.js';
+import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const SLOTS = 9;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-// alt screen, no autowrap, hide cursor, bracketed paste, kitty keyboard
-// protocol (disambiguate), then ask whether kitty mode stuck + device attrs.
-const ENTER_SCREEN = '\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?2004h\x1b[>1u\x1b[?u\x1b[c';
-const LEAVE_SCREEN = '\x1b[<u\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l';
+// Where drawing goes while no terminal is attached to a session.
+const NULL_OUT = { write() {}, columns: 80, rows: 24 };
 
 // Global keys: Ctrl+Shift+<key>, or Alt+<key> wherever Ctrl+Shift can't get through.
-const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', o: 'open', p: 'palette', q: 'quit' };
+const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', o: 'open', p: 'palette', q: 'quit', d: 'detach' };
+// Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common).
+const NO_LEGACY = new Set(['detach']);
 const CHORDS = new Set(['terminal', 'window']);
 
 // After the T or W prefix: a digit picks slot 1-9, these keys do the rest.
@@ -75,6 +76,7 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
   E              explorer (press again to go back)
   O              open a file by name (fuzzy search)
   P              command palette
+  D              detach: leave everything running, come back with "ase"
   Q              quit (Q again or y to confirm)
   Esc            cancel a pending T / W
 
@@ -122,11 +124,14 @@ function whoLabel(cwd) {
 }
 
 export class App {
-  constructor({ cwd, input = process.stdin, output = process.stdout }) {
+  constructor({ cwd, input = process.stdin, output = process.stdout, session = null }) {
     this.cwd = cwd;
     this.input = input;
-    this.output = output;
-    this.scr = new Screen((s) => output.write(s));
+    this.output = output || NULL_OUT;
+    this.attached = !!output; // is a real terminal showing us?
+    this.session = session; // { name, detach() } when running as a background session
+    this.onExit = null; // replaces process.exit (the session server uses it)
+    this.scr = new Screen((s) => this.output.write(s));
     this.explorer = new Explorer(cwd);
     this.terms = new Array(SLOTS).fill(null);
     this.termIdx = 0;
@@ -156,26 +161,68 @@ export class App {
 
   // ---------------------------------------------------------------- lifecycle
 
+  // Run in this process, drawing straight to our own terminal.
   start() {
-    this.parser = createInputParser((k) => this.safe(() => this.onKey(k)));
     this.input.setRawMode(true);
     this.input.setEncoding('utf8');
-    this.input.on('data', (d) => this.parser.feed(d));
+    this.input.on('data', (d) => this.feed(d));
     this.input.resume();
-    this.output.write(ENTER_SCREEN);
-    this.output.on('resize', () => this.safe(() => this.resize()));
+    this.output.on('resize', () => this.safe(() => this.resize(this.output.columns, this.output.rows)));
     process.on('SIGHUP', () => this.exit(0));
     process.on('SIGTERM', () => this.exit(0));
     process.on('uncaughtException', (e) => this.crash(e));
-    this.scr.resize(this.output.columns || 80, this.output.rows || 24);
+    this.boot(this.output.columns, this.output.rows);
+    this.attachTTY(this.output);
+  }
+
+  // Create the first shell. Works with or without a terminal attached.
+  boot(cols = 80, rows = 24) {
+    this.parser = createInputParser((k) => this.safe(() => this.onKey(k)));
+    this.scr.resize(cols || 80, rows || 24);
     this.newTerminal(0);
+  }
+
+  feed(d) {
+    this.parser?.feed(d);
+  }
+
+  // A terminal starts showing us: take over its screen and redraw everything.
+  attachTTY(out) {
+    this.parser?.destroy();
+    this.parser = createInputParser((k) => this.safe(() => this.onKey(k)));
+    this.output = out;
+    this.attached = true;
+    this.chord = null;
+    out.write(ENTER_SCREEN);
+    this.kbd = 'detecting';
+    this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
-    setTimeout(() => {
+    clearTimeout(this.detectTimer);
+    this.detectTimer = setTimeout(() => {
       if (this.kbd === 'detecting') {
         this.kbd = 'legacy';
         this.requestRender();
       }
     }, 1500);
+  }
+
+  // The terminal goes away; shells and windows keep running.
+  detachTTY() {
+    if (!this.attached) return;
+    try {
+      this.output.write(LEAVE_SCREEN);
+    } catch {
+      /* connection already gone */
+    }
+    this.output = NULL_OUT;
+    this.attached = false;
+    this.chord = null;
+    this.prompt = null;
+  }
+
+  detach() {
+    if (!this.session) return this.flash('! ASE runs without a session here (--no-server), so there is nothing to detach from');
+    this.session.detach();
   }
 
   safe(fn) {
@@ -186,20 +233,22 @@ export class App {
     }
   }
 
-  resize() {
-    this.scr.resize(this.output.columns || 80, this.output.rows || 24);
+  resize(cols = this.output.columns, rows = this.output.rows) {
+    this.scr.resize(cols || 80, rows || 24);
     this.renderNow();
   }
 
   restore() {
     this.parser?.destroy();
-    try {
-      this.output.write(LEAVE_SCREEN);
-    } catch {
-      /* terminal already gone */
+    if (this.attached) {
+      try {
+        this.output.write(LEAVE_SCREEN);
+      } catch {
+        /* terminal already gone */
+      }
     }
     try {
-      this.input.setRawMode(false);
+      this.input?.setRawMode?.(false);
     } catch {
       /* not a TTY any more */
     }
@@ -210,7 +259,7 @@ export class App {
     this.exiting = true;
     for (const t of this.terms) t?.kill();
     this.restore();
-    process.exit(code);
+    (this.onExit || process.exit)(code);
   }
 
   crash(e) {
@@ -219,7 +268,7 @@ export class App {
     for (const t of this.terms) t?.kill();
     this.restore();
     process.stderr.write(`ase crashed: ${e?.stack || e}\n`);
-    process.exit(1);
+    (this.onExit || process.exit)(1);
   }
 
   // ---------------------------------------------------------------- keys
@@ -276,6 +325,7 @@ export class App {
     if (!what) return null;
     if (k.alt && !k.ctrl) return { what };
     if (k.ctrl && k.shift && !k.alt) return { what };
+    if (NO_LEGACY.has(what)) return null;
     // A classic terminal sends Ctrl+T for Ctrl+Shift+T. Outside a shell that
     // is unambiguous enough; inside one, only T and W listen, with passthrough.
     if (k.ctrl && !k.shift && !k.alt && k.legacy && this.kbd !== 'kitty') {
@@ -291,6 +341,7 @@ export class App {
     else if (p.what === 'palette') this.palette = new Palette(this.commands());
     else if (p.what === 'open') this.quickOpen();
     else if (p.what === 'quit') this.askQuit();
+    else if (p.what === 'detach') this.detach();
   }
 
   onChordKey(k) {
@@ -748,9 +799,14 @@ export class App {
     const parts = [];
     if (dirty) parts.push(`${dirty} unsaved window${dirty > 1 ? 's' : ''}`);
     if (shells) parts.push(`${shells} shell${shells > 1 ? 's' : ''}`);
-    this.ask(`Quit ASE${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes   n no`, (k) => {
+    const det = this.session ? '   d detach (keep running)' : '';
+    this.ask(`Quit ASE${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes${det}   n no`, (k) => {
       if (k.name === 'y' || this.matchPrefix(k)?.what === 'quit') {
         this.exit(0);
+        return true;
+      }
+      if (this.session && k.name === 'd' && !k.ctrl && !k.alt) {
+        this.detach();
         return true;
       }
       return k.name === 'n' || k.name === 'escape';
@@ -784,6 +840,7 @@ export class App {
       { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
+      { label: 'ASE: Detach (keep everything running)', keys: `${P}D`, run: () => this.detach() },
       { label: 'ASE: Quit', keys: `${P}Q`, run: () => this.askQuit() },
     ];
   }
@@ -839,7 +896,7 @@ export class App {
   // ---------------------------------------------------------------- drawing
 
   requestRender() {
-    if (this.renderTimer || this.exiting) return;
+    if (this.renderTimer || this.exiting || !this.attached) return;
     const wait = Math.max(0, 16 - (Date.now() - this.lastRender));
     this.renderTimer = setTimeout(() => {
       this.renderTimer = null;
@@ -848,7 +905,7 @@ export class App {
   }
 
   renderNow() {
-    if (this.exiting) return;
+    if (this.exiting || !this.attached) return;
     this.lastRender = Date.now();
     const scr = this.scr;
     scr.clear();
@@ -878,6 +935,7 @@ export class App {
     s.fill(0, 0, W, 1, ' ', T.bar);
     let x = s.text(0, 0, ' ASE ', T.brand);
     x += s.text(x, 0, ' Advanced SSH Environment', T.bar);
+    if (this.session && W > 60) x += s.text(x + 2, 0, `[${this.session.name}]`, T.barKey) + 2;
     if (Date.now() - this.branch.at > 3000) this.branch = { at: Date.now(), name: gitBranch(this.cwd) };
     const git = this.branch.name ? `  git:${this.branch.name}` : '';
     const room = W - x - 3;
@@ -940,6 +998,7 @@ export class App {
       ['Ctrl+Shift+P', '', 'commands', 'type to filter'],
       ['Ctrl+Shift+Q', '', 'quit', ''],
     ];
+    if (this.session) rows.splice(5, 0, ['Alt+D', '', 'detach', 'keeps running; "ase" brings it back']);
     const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
     const wide = r.w >= 64;
     const rowW = wide ? 62 : 33;
@@ -1047,8 +1106,8 @@ export class App {
       : ' WELCOME ';
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
-    const long = `${P} ${K('T')} term ${K('W')} win ${K('E')} files ${K('P')} cmds ${K('Q')} quit  `;
-    const short = `${P}${K('T')}${K('W')}${K('E')}${K('P')}${K('Q')} `;
+    const long = `${P} ${K('T')} term ${K('W')} win ${K('E')} files ${K('P')} cmds ${this.session ? `${K('D')} detach ` : ''}${K('Q')} quit  `;
+    const short = `${P}${K('T')}${K('W')}${K('E')}${K('P')}${this.session ? K('D') : ''}${K('Q')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
     const note = this.note && this.note.until > Date.now() ? this.note : null;

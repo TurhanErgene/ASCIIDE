@@ -14,18 +14,31 @@ const [scenarioName = 'tour', colsArg = '110', rowsArg = '32'] = process.argv.sl
 const cols = Number(colsArg);
 let rows = Number(rowsArg);
 
-const term = new xterm.Terminal({ cols, rows, allowProposedApi: true });
-const proc = pty.spawn(process.execPath, [path.join(root, 'bin', 'ase.js'), root], {
-  name: 'xterm-256color',
-  cols,
-  rows,
-  cwd: root,
-  env: { ...process.env, TERM: 'xterm-256color' },
-});
+let term;
+let proc;
 let exited = null;
-proc.onData((d) => term.write(d));
-proc.onExit((e) => (exited = e));
-term.onData((d) => proc.write(d));
+
+// Start ASE in a fresh pseudo-terminal (a new "window" for the user).
+function launch(args) {
+  term = new xterm.Terminal({ cols, rows, allowProposedApi: true });
+  exited = null;
+  const p = pty.spawn(process.execPath, [path.join(root, 'bin', 'ase.js'), ...args], {
+    name: 'xterm-256color',
+    cols,
+    rows,
+    cwd: root,
+    env: { ...process.env, TERM: 'xterm-256color' },
+  });
+  const t = term;
+  p.onData((d) => t.write(d));
+  p.onExit((e) => {
+    if (proc === p) exited = e;
+  });
+  t.onData((d) => p.write(d));
+  proc = p;
+}
+const SESSION = `e2e-${process.pid}`;
+if (scenarioName !== 'persist') launch(['--no-server', root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -212,6 +225,40 @@ const scenarios = {
     await send(keys.esc, 200);
     await send(keys.altQ, 200);
     await send('y', 1000);
+  },
+
+  async persist() {
+    // A session outlives its terminal: detach, close the window, come back.
+    launch(['-s', SESSION, root]);
+    await sleep(5000);
+    expect('session name in the title bar', (t) => t.includes(`[${SESSION}]`));
+    await type('echo survives-detach\r', 2000);
+    await send('\x1bd', 1500);
+    expect('Alt+D detaches and the client exits', () => exited && exited.exitCode === 0);
+    expect('the terminal is given back with a hint', (t) => t.includes(`detached from session "${SESSION}"`));
+
+    launch(['-s', SESSION, root]);
+    await sleep(2500);
+    snap('re-attached');
+    expect('re-attach shows the same shell output', (t) => t.includes('survives-detach'));
+    await type('echo second-visit\r', 2000);
+    expect('the shell still takes input', (t) => t.includes('second-visit'));
+
+    const first = proc;
+    proc.kill(); // the connection drops without a goodbye (like SSH dying)
+    await sleep(1000);
+    launch(['attach', SESSION]);
+    await sleep(2500);
+    expect('a dropped connection keeps the session', (t) => t.includes('second-visit'));
+    void first;
+
+    await send(keys.altQ, 400);
+    expect('quit offers detach instead', (t) => t.includes('d detach'));
+    await send('y', 2000);
+    expect('quitting ends the client cleanly', () => exited && exited.exitCode === 0);
+    launch(['attach', SESSION]);
+    await sleep(1500);
+    expect('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
   },
 
   async look() {

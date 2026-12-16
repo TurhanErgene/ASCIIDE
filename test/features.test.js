@@ -108,3 +108,23 @@ test('multi-line template strings and docstrings stay strings', () => {
   assert.equal(d.st[4], T.hlString);
   assert.equal(d.st[d.st.length - 1], T.hlKeyword);
 });
+
+import { EventEmitter } from 'node:events';
+import { cleanName, readMessages } from '../src/session.js';
+
+test('session names are safe for sockets and pipes', () => {
+  assert.equal(cleanName('My Project!'), 'My-Project');
+  assert.equal(cleanName('../../etc'), 'etc');
+  assert.equal(cleanName(''), 'main');
+  assert.equal(cleanName('x'.repeat(80)).length, 40);
+});
+
+test('session messages survive being split across packets', () => {
+  const sock = new EventEmitter();
+  sock.setEncoding = () => {};
+  const got = [];
+  readMessages(sock, (m) => got.push(m));
+  const wire = JSON.stringify({ t: 'out', d: 'a\nb' }) + '\n' + JSON.stringify({ t: 'bye', reason: 'quit' }) + '\n';
+  for (let i = 0; i < wire.length; i += 7) sock.emit('data', wire.slice(i, i + 7));
+  assert.deepEqual(got, [{ t: 'out', d: 'a\nb' }, { t: 'bye', reason: 'quit' }]);
+});

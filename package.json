@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node bin/ase.js",
     "test": "node --test test/input.test.js test/editor.test.js test/features.test.js test/app.test.js",
-    "e2e": "node test/drive.mjs tour"
+    "e2e": "node test/drive.mjs tour && node test/drive.mjs keys && node test/drive.mjs persist"
   },
   "engines": {
     "node": ">=18"
