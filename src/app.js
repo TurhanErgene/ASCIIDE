@@ -13,6 +13,7 @@ import { setHidden } from './explorer.js';
 import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
 import { SearchView } from './search.js';
+import { CopyMode } from './copymode.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
@@ -47,6 +48,7 @@ const TERM_KEYS = {
   '+': (a) => a.resizePanel(0.05), '=': (a) => a.resizePanel(0.05), '-': (a) => a.resizePanel(-0.05),
   up: (a) => a.resizePanel(0.05), down: (a) => a.resizePanel(-0.05),
   s: (a) => a.toggleTermSplit(), '|': (a) => a.toggleTermSplit(),
+  c: (a) => a.enterCopyMode(), '[': (a) => a.enterCopyMode(),
   o: (a) => a.otherTermPane(), tab: (a) => a.otherTermPane(),
 };
 const WIN_KEYS = {
@@ -80,6 +82,7 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
      then < >    previous / next       then t    focus terminal
      then + -    taller / shorter panel
      then s      split: a second shell side by side   then o / Tab  other half
+     then c      copy mode: move through the output, select, copy (see below)
   {window}  then 1-9    go to window N
      then x      close window          then < >  previous / next
      then w      focus editor          then e    focus explorer
@@ -109,6 +112,14 @@ Editor windows
 
 Terminals
   Every key goes to the shell.   Shift+PgUp / Shift+PgDn scrollback.
+
+Copy mode ({terminal} then c): the terminal stops following the shell
+  arrows hjkl  move       PgUp/PgDn  page        g / G  top / bottom
+  w / b        by word    0 / $      line start / end
+  v or Space   select     V          select whole lines   Shift+arrows too
+  y or Enter   copy and leave (also to your computer's clipboard)
+  / text       search up (older)     n / N   next up / next down
+  q or Esc     leave
 
 Settings
   Command palette > "Settings: Open settings file" ({path}).
@@ -177,6 +188,7 @@ export class App {
     this.textIn = null; // one-line input in the status bar
     this.search = null; // search-in-files view (kept, so F4 can step through results)
     this.searchOpen = false;
+    this.copy = null; // CopyMode of the focused terminal
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
@@ -360,7 +372,7 @@ export class App {
   }
 
   inShell() {
-    return this.focus === 'terminal' && !!this.curTerm();
+    return this.focus === 'terminal' && !!this.curTerm() && !this.copy;
   }
 
   // Is this key one of the global prefixes (T W E P Q)?
@@ -412,6 +424,7 @@ export class App {
     if (this.focus === 'terminal') {
       const t = this.curTerm();
       if (!t) return;
+      if (this.copy) return this.copyKey(k);
       if (k.name === 'paste') {
         t.scrollToBottom();
         return t.paste(k.text);
@@ -522,6 +535,39 @@ export class App {
     }
     this.termIdx = slot;
     this.setFocus('terminal');
+  }
+
+  enterCopyMode() {
+    const t = this.curTerm();
+    if (!t) return this.flash('no terminal to copy from');
+    this.panel = true;
+    this.setFocus('terminal');
+    this.copy = new CopyMode(t);
+  }
+
+  copyKey(k) {
+    const c = this.copy;
+    const r = c.handleKey(k);
+    if (!r) return;
+    if (r.note) return this.flash(r.note);
+    if (r.ask === 'search') {
+      return this.askText({
+        label: 'search up',
+        value: c.query,
+        hint: 'Enter find   then n older, N newer',
+        onSubmit: (q) => {
+          if (q && !c.find(q, -1)) this.flash(`! "${q}" not found`);
+        },
+      });
+    }
+    if (r.exit) {
+      this.copy = null;
+      if (r.copy !== undefined) {
+        if (!r.copy) return this.flash('nothing to copy');
+        this.setClipboard(r.copy);
+        this.flash(`copied ${r.copy.length} characters from terminal ${this.termIdx + 1}`);
+      }
+    }
   }
 
   makeTerm(opts) {
@@ -1041,6 +1087,7 @@ export class App {
       { label: 'Terminal: Other half of the split', keys: `${P}${Tk} o`, run: () => this.otherTermPane() },
       { label: 'Window: Split / join editor', keys: `${P}${Wk} s`, run: () => this.toggleEditorSplit() },
       { label: 'Window: Other half of the split', keys: `${P}${Wk} o`, run: () => this.otherEditorPane() },
+      { label: 'Terminal: Copy mode (select and copy output)', keys: `${P}${Tk} c`, run: () => this.enterCopyMode() },
       { label: 'Terminal: Taller panel', keys: `${P}${Tk} +`, run: () => this.resizePanel(0.05) },
       { label: 'Terminal: Shorter panel', keys: `${P}${Tk} -`, run: () => this.resizePanel(-0.05) },
       { label: 'File: Open file by name', keys: `${P}${this.key('open')}`, run: () => this.quickOpen() },
@@ -1109,6 +1156,7 @@ export class App {
     }
     const ts = this.panes.term;
     if (ts && (!this.terms[ts.other] || ts.other === this.termIdx)) this.panes.term = null;
+    if (this.copy && (this.copy.t !== this.curTerm() || this.focus !== 'terminal')) this.copy = null;
     if (!this.terms[this.termIdx]) {
       const i = this.terms.findIndex(Boolean);
       if (i >= 0) this.termIdx = i;
@@ -1231,12 +1279,17 @@ export class App {
     });
     const t = this.terms[idx];
     const back = t?.scrolledBack || 0;
-    tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, back ? `scrollback -${back}` : `${this.key('terminal')} 1-9`);
+    const hint = this.copy?.t === t ? 'COPY MODE' : back ? `scrollback -${back}` : `${this.key('terminal')} 1-9`;
+    tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, hint);
     const ir = inner(r);
     if (!t) {
       const msg = `no terminal open - Alt+${this.key('terminal')} (or Ctrl+Shift+${this.key('terminal')}) then 1`;
       this.scr.text(ir.x + Math.max(0, Math.floor((ir.w - msg.length) / 2)), ir.y + Math.floor(ir.h / 2), truncate(msg, ir.w), T.dim);
       return null;
+    }
+    if (this.copy?.t === t) {
+      const c = this.copy.render(this.scr, ir);
+      return f ? c : null;
     }
     t.render(this.scr, ir);
     if (!f) return null;
@@ -1309,7 +1362,7 @@ export class App {
     if (c.what === 'terminal') {
       const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${t.label}` : '')).filter(Boolean).join(' ');
       const free = this.terms.some((t) => !t) ? `  ${K('1-9')} empty = new shell ` : ' ';
-      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}`);
+      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('c')} copy ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}`);
     }
     const open = this.wins.map((d, i) => (d ? `${K(i + 1)}:${d.title}` : '')).filter(Boolean).join(' ') || 'no windows open yet';
     return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('s')} split ${K('o')} other ${K('<')}${K('>')} cycle ${K('e')} explorer ${K('esc')}`);
@@ -1319,6 +1372,7 @@ export class App {
     if (this.focus === 'terminal') {
       const t = this.curTerm();
       if (!t) return '';
+      if (this.copy) return this.copy.status();
       return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
     }
     if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
@@ -1359,7 +1413,7 @@ export class App {
     }
     const badge =
       this.focus === 'explorer' ? ' EXPLORER '
-      : this.focus === 'terminal' ? ` TERMINAL ${this.termIdx + 1} `
+      : this.focus === 'terminal' ? ` ${this.copy ? 'COPY' : 'TERMINAL'} ${this.termIdx + 1} `
       : this.curDoc() ? ` WINDOW ${this.winIdx + 1} `
       : this.panes.editor ? ' EDITOR '
       : ' WELCOME ';

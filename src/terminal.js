@@ -140,13 +140,15 @@ export class TermSession {
     }
   }
 
-  render(scr, r) {
+  // Draw from buffer line `top` (default: what the shell shows). `mark`
+  // may return a style for a cell (copy-mode selection).
+  render(scr, r, top = this.term.buffer.active.viewportY, mark = null) {
     const buf = this.term.buffer.active;
     const cell = this.cell;
     const h = Math.min(r.h, this.rows);
     const w = Math.min(r.w, this.cols);
     for (let y = 0; y < h; y++) {
-      const line = buf.getLine(buf.viewportY + y);
+      const line = buf.getLine(top + y);
       if (!line) continue;
       for (let x = 0; x < w; x++) {
         line.getCell(x, cell);
@@ -157,9 +159,32 @@ export class TermSession {
         }
         let ch = cell.getChars() || ' ';
         if (cw === 2 && x === w - 1) ch = ' '; // wide char cut by the pane edge
-        scr.set(r.x + x, r.y + y, ch, cellStyle(cell));
+        scr.set(r.x + x, r.y + y, ch, (mark && mark(top + y, x)) || cellStyle(cell));
       }
     }
+  }
+
+  // Buffer access for copy mode.
+  get lineCount() {
+    return this.term.buffer.active.length;
+  }
+
+  get viewTop() {
+    return this.term.buffer.active.viewportY;
+  }
+
+  lineText(y, from = 0, to = undefined) {
+    const l = this.term.buffer.active.getLine(y);
+    return l ? l.translateToString(true, from, to) : '';
+  }
+
+  isWrapped(y) {
+    return !!this.term.buffer.active.getLine(y)?.isWrapped;
+  }
+
+  cursorPos() {
+    const b = this.term.buffer.active;
+    return { x: Math.min(b.cursorX, this.cols - 1), y: b.baseY + b.cursorY };
   }
 
   // Cursor position inside the pane, or null if hidden / scrolled away.

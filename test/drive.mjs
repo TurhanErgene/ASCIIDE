@@ -297,6 +297,27 @@ const scenarios = {
     expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
   },
 
+  async copy() {
+    await sleep(4000);
+    await type('echo copy-me-please; echo other-line\r', 2000);
+    await send(keys.altT, 200);
+    await send('c', 400);
+    expect('T c shows copy mode', (t) => t.includes('COPY MODE') && t.includes(' COPY 1 '));
+    await send('/', 200);
+    await type('copy-me', 200);
+    await send(keys.enter, 300);
+    await send('v', 100);
+    await send('$', 300);
+    snap('copy mode with a selection');
+    if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '7-copy.json'));
+    await send('y', 400);
+    expect('y copies the selection', (t) => t.includes('copied 14 characters'));
+    expect('and leaves copy mode', (t) => !t.includes('COPY MODE'));
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+  },
+
   async look() {
     await sleep(4000);
     snap('first screen');

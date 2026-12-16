@@ -374,3 +374,53 @@ test('search in files: live results, Enter opens the match, F4 steps on', async 
   assert.match(app.search.summary(), /bad pattern/);
   press(app, '\x1b');
 });
+
+// A fake terminal with a text buffer, enough for copy mode.
+function bufferTerm(lines, rows = 5) {
+  const t = fakeTerm('buf');
+  Object.assign(t, {
+    rows,
+    cols: 40,
+    lineCount: lines.length,
+    viewTop: Math.max(0, lines.length - rows),
+    lineText: (y, from = 0, to) => (lines[y] || '').slice(from, to),
+    isWrapped: (y) => lines[y]?.startsWith('~'),
+    cursorPos: () => ({ x: 2, y: lines.length - 1 }),
+    render: (scr, r, top, mark) => {
+      for (let i = 0; i < r.h; i++) {
+        const l = lines[top + i] || '';
+        for (let x = 0; x < Math.min(r.w, 40); x++) scr.set(r.x + x, r.y + i, l[x] || ' ', (mark && mark(top + i, x)) || '');
+      }
+    },
+  });
+  return t;
+}
+
+test('copy mode: move, select, search and copy terminal output', () => {
+  const lines = ['first line', 'error: disk full', 'second', 'third line here', 'fourth', '$ '];
+  const app = makeApp('legacy');
+  let written = '';
+  app.output = { write: (s) => (written += s), columns: 120, rows: 40 };
+  app.terms[0] = bufferTerm(lines);
+  press(app, '\x1bt', 'c');
+  assert.ok(app.copy, 'T c enters copy mode');
+  assert.equal(app.inShell(), false, 'keys no longer go to the shell');
+  press(app, 'x');
+  assert.deepEqual(app.curTerm().sent, [], 'nothing typed into the shell');
+  press(app, '/');
+  typeText(app, 'error');
+  press(app, '\r');
+  assert.deepEqual([app.copy.y, app.copy.x], [1, 0], '/ finds the line above');
+  press(app, 'v', 'e', '$');
+  press(app, 'y');
+  assert.equal(app.copy, null, 'y leaves copy mode');
+  assert.equal(app.clip.text, 'error: disk full');
+  assert.ok(written.includes(Buffer.from('error: disk full').toString('base64')), 'sent to the real clipboard');
+  press(app, '\x1bt', 'c', 'k', 'k', 'V', 'j', 'y');
+  assert.equal(app.clip.text, 'third line here\nfourth', 'V copies whole lines');
+  press(app, '\x1bt', 'c', 'g');
+  assert.equal(app.copy.y, 0, 'g goes to the top');
+  assert.match(screenText(app), /COPY 1/);
+  press(app, 'q');
+  assert.equal(app.copy, null);
+});
