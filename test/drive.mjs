@@ -261,6 +261,28 @@ const scenarios = {
     expect('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
   },
 
+  async split() {
+    await sleep(4000);
+    await send('\x1bo', 300);
+    await type('editor.js', 300);
+    await send(keys.enter, 500);
+    await send('\x1bo', 300);
+    await type('highlight.js', 300);
+    await send(keys.enter, 500);
+    await send(keys.altW, 200);
+    await send('s', 500);
+    await send(keys.altT, 200);
+    await send('s', 3500);
+    await type('echo right-half\r', 1500);
+    snap('editor and terminal both split');
+    expect('two editor halves', (t) => t.includes('import fs from') && t.includes("import path from 'node:path';"));
+    expect('two shells side by side', (t) => /\[1:\w+\]/.test(t) && /\[2:\w+\]/.test(t) && t.includes('right-half'));
+    if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '5-split.json'));
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+  },
+
   async look() {
     await sleep(4000);
     snap('first screen');

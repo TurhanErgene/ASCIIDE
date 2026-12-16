@@ -149,8 +149,13 @@ test('every UI state renders without throwing, at any size', () => {
     app.output = { write: (s) => (out += s), columns: w, rows: h };
     app.scr.write = (s) => (out += s);
     app.scr.resize(w, h);
+    app.makeTerm = () => fakeTerm('more');
     const states = [
       () => {},
+      () => press(app, '\x1bw', 's'),
+      () => press(app, '\x1bt', 's'),
+      () => press(app, '\x1bw', 'o', '\x1bt', 'o'),
+      () => press(app, '\x1bw', 's', '\x1bt', 's'),
       () => press(app, '\x1bt'),
       () => press(app, '\x1b'),
       () => press(app, '\x1bw'),
@@ -245,4 +250,50 @@ test('copy goes to the system clipboard with OSC 52, paste inserts it', () => {
   assert.ok(written.includes(`\x1b]52;c;${Buffer.from('alpha').toString('base64')}\x07`));
   press(app, '\x1b[F', '\x16');
   assert.equal(d.lines[0], 'alpha betaalpha');
+});
+
+const screenText = (app) => {
+  app.renderNow();
+  const { cols, rows, ch } = app.scr;
+  const out = [];
+  for (let y = 0; y < rows; y++) out.push(ch.slice(y * cols, (y + 1) * cols).join(''));
+  return out.join('\n');
+};
+
+test('editor split shows two windows side by side', () => {
+  const app = makeApp('legacy');
+  press(app, '\x1bw', 's');
+  assert.ok(app.panes.editor, 'split on');
+  assert.equal(app.focus, 'editor');
+  const shown = [app.winIdx, app.panes.editor.other].sort();
+  assert.deepEqual(shown, [0, 1], 'both windows visible');
+  const text = screenText(app);
+  assert.match(text, /"name": "ase"/, 'package.json drawn');
+  assert.match(text, /keyboard reference/, 'help drawn next to it');
+  const before = app.winIdx;
+  press(app, '\x1bw', 'o');
+  assert.notEqual(app.winIdx, before, 'W o moves to the other half');
+  assert.equal(app.panes.editor.right, false);
+  press(app, '\x1bw', String(before + 1));
+  assert.equal(app.winIdx, before, 'picking the window in the other half moves there');
+  press(app, '\x1bw', 'x');
+  assert.equal(app.panes.editor, null, 'closing the last window of a half joins the split');
+  assert.ok(app.curDoc());
+});
+
+test('terminal split starts a second shell beside the first', () => {
+  const app = makeApp('legacy');
+  app.makeTerm = () => fakeTerm('three');
+  press(app, '\x1bt', 's');
+  assert.deepEqual(app.panes.term, { other: 0, right: true });
+  assert.equal(app.termIdx, 2);
+  const text = screenText(app);
+  assert.ok(text.includes('$ one') && text.includes('$ three'), 'both shells drawn');
+  press(app, 'x');
+  assert.deepEqual(app.curTerm().sent.at(-1), 'x', 'keys go to the focused half');
+  press(app, '\x1bt', '\t');
+  assert.equal(app.termIdx, 0, 'T Tab swaps halves');
+  app.onTermExit(app.terms[2], 0);
+  assert.equal(app.panes.term, null, 'when the other shell exits the panel joins');
+  assert.equal(app.termIdx, 0);
 });

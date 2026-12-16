@@ -41,6 +41,8 @@ const TERM_KEYS = {
   left: cycleT(-1), right: cycleT(1), '<': cycleT(-1), '>': cycleT(1), ',': cycleT(-1), '.': cycleT(1),
   '+': (a) => a.resizePanel(0.05), '=': (a) => a.resizePanel(0.05), '-': (a) => a.resizePanel(-0.05),
   up: (a) => a.resizePanel(0.05), down: (a) => a.resizePanel(-0.05),
+  s: (a) => a.toggleTermSplit(), '|': (a) => a.toggleTermSplit(),
+  o: (a) => a.otherTermPane(), tab: (a) => a.otherTermPane(),
 };
 const WIN_KEYS = {
   x: (a) => a.closeWindow(),
@@ -48,6 +50,8 @@ const WIN_KEYS = {
   enter: (a) => a.focusEditor(),
   again: (a) => a.focusEditor(),
   e: (a) => a.toggleExplorer(),
+  s: (a) => a.toggleEditorSplit(), '|': (a) => a.toggleEditorSplit(),
+  o: (a) => a.otherEditorPane(), tab: (a) => a.otherEditorPane(),
   left: cycleW(-1), right: cycleW(1), '<': cycleW(-1), '>': cycleW(1), ',': cycleW(-1), '.': cycleW(1),
 };
 
@@ -70,9 +74,11 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
      then m      maximize panel        then h    show / hide panel
      then < >    previous / next       then t    focus terminal
      then + -    taller / shorter panel
+     then s      split: a second shell side by side   then o / Tab  other half
   W  then 1-9    go to window N
      then x      close window          then < >  previous / next
      then w      focus editor          then e    focus explorer
+     then s      split the editor in two              then o / Tab  other half
   E              explorer (press again to go back)
   O              open a file by name (fuzzy search)
   P              command palette
@@ -106,6 +112,18 @@ Why Alt?
   Ctrl+T and Ctrl+Shift+T. In a shell ASE then waits for a digit after
   Ctrl+T / Ctrl+W, and passes any other key on to the shell with it.
 `;
+
+// Split rect r in two side by side when sp is set and there is room. `cur`
+// is the half holding the focused pane.
+function splitRects(r, sp, minW) {
+  if (!r || !sp || r.w < minW * 2) return { cur: r, other: null };
+  const lw = Math.floor(r.w / 2);
+  const left = { x: r.x, y: r.y, w: lw, h: r.h };
+  const right = { x: r.x + lw, y: r.y, w: r.w - lw, h: r.h };
+  return sp.right ? { cur: right, other: left } : { cur: left, other: right };
+}
+const ED_MIN = 24;
+const TERM_MIN = 20;
 
 // Markup for key hints in the status bar: K('x') renders highlighted.
 const K = (s) => `\u0001${s}\u0002`;
@@ -149,6 +167,9 @@ export class App {
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
+    // Side-by-side splits. `other` is the slot shown in the unfocused half;
+    // `right` says whether the focused one (termIdx / winIdx) is on the right.
+    this.panes = { editor: null, term: null };
     this.branch = { at: 0, name: null };
     this.note = null;
     this.kbd = 'detecting'; // 'kitty' when Ctrl+Shift is reported exactly, else 'legacy'
@@ -452,6 +473,7 @@ export class App {
 
   selectTerminal(i) {
     this.panel = true;
+    if (this.panes.term && i === this.panes.term.other && this.terms[i]) return this.otherTermPane();
     if (this.terms[i]) this.termIdx = i;
     else return this.newTerminal(i);
     this.setFocus('terminal');
@@ -462,7 +484,7 @@ export class App {
     this.panel = true;
     const { cols, rows } = this.termSize();
     try {
-      this.terms[slot] = new TermSession({
+      this.terms[slot] = this.makeTerm({
         cols,
         rows,
         cwd: this.cwd,
@@ -474,6 +496,10 @@ export class App {
     }
     this.termIdx = slot;
     this.setFocus('terminal');
+  }
+
+  makeTerm(opts) {
+    return new TermSession(opts);
   }
 
   closeTerminal() {
@@ -491,15 +517,24 @@ export class App {
     this.terms[i] = null;
     s.dispose();
     this.flash(`terminal ${i + 1} exited${code ? ` with code ${code}` : ''}`);
+    if (i === this.panes.term?.other) this.panes.term = null;
     if (i === this.termIdx) this.pickTerminal();
     this.requestRender();
   }
 
   // After a terminal goes away: move to the nearest open slot.
   pickTerminal() {
+    const sp = this.panes.term;
     const order = [...Array(SLOTS).keys()].sort((a, b) => Math.abs(a - this.termIdx) - Math.abs(b - this.termIdx) || a - b);
-    const i = order.find((j) => this.terms[j]);
+    const i = order.find((j) => this.terms[j] && j !== sp?.other);
     if (i !== undefined) return void (this.termIdx = i);
+    if (sp && this.terms[sp.other]) {
+      // the focused half closed: the other half takes the whole panel
+      this.termIdx = sp.other;
+      this.panes.term = null;
+      return;
+    }
+    this.panes.term = null;
     this.panelMax = false;
     if (this.focus === 'terminal') this.setFocus('editor');
   }
@@ -512,7 +547,7 @@ export class App {
   }
 
   cycleTerminal(d) {
-    const open = this.terms.map((t, i) => (t ? i : -1)).filter((i) => i >= 0);
+    const open = this.terms.map((t, i) => (t && i !== this.panes.term?.other ? i : -1)).filter((i) => i >= 0);
     if (!open.length) return this.flash('no terminals open');
     const pos = open.indexOf(this.termIdx);
     this.selectTerminal(open[(pos + d + open.length) % open.length]);
@@ -533,6 +568,7 @@ export class App {
 
   selectWindow(i) {
     if (!this.wins[i]) return this.flash(`window ${i + 1} is empty - open a file from the explorer (E)`);
+    if (this.panes.editor && i === this.panes.editor.other) return this.otherEditorPane();
     this.winIdx = i;
     this.panelMax = false;
     this.setFocus('editor');
@@ -544,8 +580,9 @@ export class App {
   }
 
   cycleWindow(d) {
-    const open = this.wins.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
+    const open = this.wins.map((w, i) => (w && i !== this.panes.editor?.other ? i : -1)).filter((i) => i >= 0);
     if (!open.length) return this.flash('no windows open');
+    if (!open.includes(this.winIdx)) return this.selectWindow(open[0]);
     const pos = open.indexOf(this.winIdx);
     this.selectWindow(open[(pos + d + open.length) % open.length]);
   }
@@ -579,9 +616,15 @@ export class App {
     const d = this.curDoc();
     if (!d) return this.flash('no window to close');
     const close = () => {
+      const sp = this.panes.editor;
       this.wins[this.winIdx] = null;
-      const i = this.wins.findIndex(Boolean);
+      const i = this.wins.findIndex((w, j) => w && j !== sp?.other);
       if (i >= 0) this.winIdx = i;
+      else if (sp) {
+        // nothing left for this half: the other half takes the whole editor
+        this.winIdx = sp.other;
+        this.panes.editor = null;
+      }
       this.flash(`closed ${d.title}`);
     };
     if (!d.dirty) return close();
@@ -601,6 +644,67 @@ export class App {
       }
       return k.name === 'escape' || k.name === 'n';
     });
+  }
+
+  toggleTermSplit() {
+    this.panel = true;
+    this.panelMax = false;
+    if (this.panes.term) {
+      this.panes.term = null;
+      this.setFocus('terminal');
+      return this.flash('terminal panel joined - the other shell keeps running in its slot');
+    }
+    if (!this.curTerm()) return this.newTerminal();
+    const other = this.termIdx;
+    const free = this.terms.findIndex((t) => !t);
+    const spare = this.terms.findIndex((t, i) => t && i !== other);
+    if (free < 0 && spare < 0) return this.flash('! no free terminal slot to split into');
+    this.panes.term = { other, right: true };
+    if (free >= 0) this.newTerminal(free);
+    else {
+      this.termIdx = spare;
+      this.setFocus('terminal');
+    }
+    if (!this.terms[this.termIdx] || this.termIdx === other) {
+      this.termIdx = other;
+      this.panes.term = null;
+    }
+  }
+
+  otherTermPane() {
+    const sp = this.panes.term;
+    if (!sp) return this.focusTerminal();
+    [this.termIdx, sp.other] = [sp.other, this.termIdx];
+    sp.right = !sp.right;
+    this.panel = true;
+    this.setFocus('terminal');
+  }
+
+  toggleEditorSplit() {
+    this.panelMax = false;
+    const sp = this.panes.editor;
+    if (sp) {
+      if (!this.wins[this.winIdx] && this.wins[sp.other]) this.winIdx = sp.other;
+      this.panes.editor = null;
+      this.setFocus('editor');
+      return this.flash('editor joined');
+    }
+    const open = this.wins.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
+    const other = this.winIdx;
+    const next = open.find((i) => i > other) ?? open.find((i) => i !== other);
+    this.panes.editor = { other, right: true };
+    this.winIdx = next ?? -1;
+    this.setFocus('editor');
+    if (next === undefined) this.flash('split: open a file (E or O) or pick a window (W then 1-9) for this half');
+  }
+
+  otherEditorPane() {
+    const sp = this.panes.editor;
+    if (!sp) return this.focusEditor();
+    [this.winIdx, sp.other] = [sp.other, this.winIdx];
+    sp.right = !sp.right;
+    this.panelMax = false;
+    this.setFocus('editor');
   }
 
   askText(opts) {
@@ -827,6 +931,10 @@ export class App {
       { label: 'Window: Close window', keys: `${P}W x`, run: () => this.closeWindow() },
       { label: 'Window: Next window', keys: `${P}W >`, run: () => this.cycleWindow(1) },
       { label: 'Window: Previous window', keys: `${P}W <`, run: () => this.cycleWindow(-1) },
+      { label: 'Terminal: Split / join panel', keys: `${P}T s`, run: () => this.toggleTermSplit() },
+      { label: 'Terminal: Other half of the split', keys: `${P}T o`, run: () => this.otherTermPane() },
+      { label: 'Window: Split / join editor', keys: `${P}W s`, run: () => this.toggleEditorSplit() },
+      { label: 'Window: Other half of the split', keys: `${P}W o`, run: () => this.otherEditorPane() },
       { label: 'Terminal: Taller panel', keys: `${P}T +`, run: () => this.resizePanel(0.05) },
       { label: 'Terminal: Shorter panel', keys: `${P}T -`, run: () => this.resizePanel(-0.05) },
       { label: 'File: Open file by name', keys: `${P}O`, run: () => this.quickOpen() },
@@ -867,7 +975,7 @@ export class App {
   }
 
   termSize() {
-    const p = this.layout().panel;
+    const p = splitRects(this.layout().panel, this.panes.term, TERM_MIN).cur;
     return p ? { cols: Math.max(2, p.w - 2), rows: Math.max(1, p.h - 2) } : { cols: 80, rows: 24 };
   }
 
@@ -877,10 +985,18 @@ export class App {
   }
 
   fixFocus() {
-    if (!this.wins[this.winIdx]) {
+    const es = this.panes.editor;
+    if (es) {
+      if (es.other >= 0 && !this.wins[es.other]) es.other = -1;
+      if (this.winIdx >= 0 && !this.wins[this.winIdx]) this.winIdx = -1;
+      if (es.other < 0 && this.winIdx < 0) this.panes.editor = null;
+    }
+    if (!this.panes.editor && !this.wins[this.winIdx]) {
       const i = this.wins.findIndex(Boolean);
       if (i >= 0) this.winIdx = i;
     }
+    const ts = this.panes.term;
+    if (ts && (!this.terms[ts.other] || ts.other === this.termIdx)) this.panes.term = null;
     if (!this.terms[this.termIdx]) {
       const i = this.terms.findIndex(Boolean);
       if (i >= 0) this.termIdx = i;
@@ -917,7 +1033,13 @@ export class App {
     }
     this.fixFocus();
     const L = this.layout();
-    if (L.panel) for (const t of this.terms) t?.resize(L.panel.w - 2, L.panel.h - 2);
+    if (L.panel) {
+      const { cur, other } = splitRects(L.panel, this.panes.term, TERM_MIN);
+      this.terms.forEach((t, i) => {
+        const r = other && i === this.panes.term.other ? other : cur;
+        t?.resize(r.w - 2, r.h - 2);
+      });
+    }
     this.drawTitle(W);
     let cursor = null;
     if (L.side) this.drawExplorer(L.side);
@@ -954,26 +1076,46 @@ export class App {
 
   drawEditor(r) {
     const f = this.focus === 'editor';
+    const sp = this.panes.editor;
+    const { cur, other } = splitRects(r, sp, ED_MIN);
+    const c = this.drawEditorPane(cur, this.winIdx, f, !!sp);
+    if (other) this.drawEditorPane(other, sp.other, false, true);
+    return c;
+  }
+
+  drawEditorPane(r, idx, f, split) {
     box(this.scr, r, f);
     const items = [];
     this.wins.forEach((d, i) => {
-      if (d) items.push({ label: `${i + 1}:${d.title}${d.dirty ? '*' : ''}`, active: i === this.winIdx });
+      if (d) items.push({ label: `${i + 1}:${d.title}${d.dirty ? '*' : ''}`, active: i === idx });
     });
-    tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, 'W 1-9');
-    const d = this.curDoc();
+    tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, split ? 'W s o' : 'W 1-9');
+    const d = this.wins[idx];
     if (d) return d.render(this.scr, inner(r), f);
-    this.drawWelcome(inner(r));
+    const ir = inner(r);
+    if (split && items.length) {
+      const lines = ['this half is empty', '', 'W then 1-9   show a window here', 'E or O       open a file into it'];
+      lines.forEach((l, k) => this.scr.text(ir.x + 2, ir.y + 1 + k, truncate(l, ir.w - 3), k ? T.dim : T.text));
+    } else this.drawWelcome(ir);
     return null;
   }
 
   drawPanel(r) {
     const f = this.focus === 'terminal';
+    const sp = this.panes.term;
+    const { cur, other } = splitRects(r, sp, TERM_MIN);
+    const c = this.drawTermPane(cur, this.termIdx, f);
+    if (other) this.drawTermPane(other, sp.other, false);
+    return c;
+  }
+
+  drawTermPane(r, idx, f) {
     box(this.scr, r, f);
     const items = [];
     this.terms.forEach((t, i) => {
-      if (t) items.push({ label: `${i + 1}:${t.label}`, active: i === this.termIdx });
+      if (t) items.push({ label: `${i + 1}:${t.label}`, active: i === idx });
     });
-    const t = this.curTerm();
+    const t = this.terms[idx];
     const back = t?.scrolledBack || 0;
     tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, back ? `scrollback -${back}` : 'T 1-9');
     const ir = inner(r);
@@ -1051,10 +1193,10 @@ export class App {
     if (c.what === 'terminal') {
       const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${t.label}` : '')).filter(Boolean).join(' ');
       const free = this.terms.some((t) => !t) ? `  ${K('1-9')} empty = new shell ` : ' ';
-      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('m')} max ${K('h')} hide ${K('<')}${K('>')} cycle ${K('esc')}`);
+      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}`);
     }
     const open = this.wins.map((d, i) => (d ? `${K(i + 1)}:${d.title}` : '')).filter(Boolean).join(' ') || 'no windows open yet';
-    return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('<')}${K('>')} cycle ${K('w')} editor ${K('e')} explorer ${K('esc')}`);
+    return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('s')} split ${K('o')} other ${K('<')}${K('>')} cycle ${K('e')} explorer ${K('esc')}`);
   }
 
   context() {
@@ -1103,6 +1245,7 @@ export class App {
       this.focus === 'explorer' ? ' EXPLORER '
       : this.focus === 'terminal' ? ` TERMINAL ${this.termIdx + 1} `
       : this.curDoc() ? ` WINDOW ${this.winIdx + 1} `
+      : this.panes.editor ? ' EDITOR '
       : ' WELCOME ';
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
