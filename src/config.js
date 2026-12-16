@@ -8,7 +8,7 @@ import { COLOR_NAMES } from './theme.js';
 
 export const DEFAULTS = {
   shell: null,
-  keys: { terminal: 't', window: 'w', explorer: 'e', open: 'o', palette: 'p', detach: 'd', quit: 'q' },
+  keys: { terminal: 't', window: 'w', explorer: 'e', open: 'o', search: 'f', palette: 'p', detach: 'd', quit: 'q' },
   tabSize: 4,
   insertSpaces: true,
   panelHeight: 0.4,
@@ -32,6 +32,7 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
     "window": "w",
     "explorer": "e",
     "open": "o",
+    "search": "f",
     "palette": "p",
     "detach": "d",
     "quit": "q"

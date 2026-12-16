@@ -151,3 +151,18 @@ test('bad settings are reported and ignored', () => {
   assert.equal(cfg.colors.keyword, '#ff00aa');
   assert.equal(warnings.length, 4);
 });
+
+import { makeMatcher, searchText } from '../src/search.js';
+
+test('search matching: smart case and regex', () => {
+  const out = [];
+  searchText('Foo bar\r\nfoo\nnothing', makeMatcher('foo', false), out);
+  assert.deepEqual(out.map((r) => [r.line, r.col, r.text]), [[1, 0, 'Foo bar'], [2, 0, 'foo']]);
+  const exact = [];
+  searchText('Foo bar\nfoo', makeMatcher('Foo', false), exact);
+  assert.equal(exact.length, 1, 'a capital makes it case-sensitive');
+  const re = [];
+  searchText('a1\nb22\nc', makeMatcher('\\d+', true), re);
+  assert.deepEqual(re.map((r) => [r.line, r.col, r.len]), [[1, 1, 1], [2, 1, 2]]);
+  assert.throws(() => makeMatcher('(', true));
+});

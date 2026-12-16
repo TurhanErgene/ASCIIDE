@@ -330,3 +330,47 @@ test('settings: remapped keys, live reload on save', () => {
     process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
   }
 });
+
+const waitFor = async (pred, ms = 4000) => {
+  const t0 = Date.now();
+  while (!pred()) {
+    if (Date.now() - t0 > ms) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+
+test('search in files: live results, Enter opens the match, F4 steps on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-search-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha\n  the needle one\n');
+  fs.mkdirSync(path.join(dir, 'sub'));
+  fs.writeFileSync(path.join(dir, 'sub', 'b.js'), 'x\ny\nconst needle = 2;\n');
+  fs.writeFileSync(path.join(dir, 'bin.dat'), Buffer.from([0, 1, 2, 110, 101, 101, 100, 108, 101]));
+  const app = makeApp('legacy', dir);
+  press(app, '\x1bf');
+  assert.ok(app.searchOpen);
+  typeText(app, 'needle');
+  await waitFor(() => app.search.state === 'done');
+  assert.deepEqual(app.search.results.map((r) => `${r.rel}:${r.line}:${r.col}`), ['a.txt:2:6', 'sub/b.js:3:6']);
+  assert.match(app.search.summary(), /2 matches in 2 files/);
+  press(app, '\r');
+  assert.equal(app.searchOpen, false);
+  assert.equal(app.focus, 'editor');
+  assert.equal(app.curDoc().title, 'a.txt');
+  assert.equal(app.curDoc().selText(), 'needle');
+  press(app, '\x1bOS'); // F4
+  assert.equal(app.curDoc().title, 'b.js');
+  assert.deepEqual([app.curDoc().cy, app.curDoc().selText()], [2, 'needle']);
+  press(app, '\x1b[1;2S'); // Shift+F4
+  assert.equal(app.curDoc().title, 'a.txt');
+  // regex mode
+  press(app, '\x1bf', '\x15');
+  press(app, '\x12');
+  typeText(app, 'ne+dle\\s+(one|=)');
+  await waitFor(() => app.search.state === 'done');
+  assert.equal(app.search.results.length, 2);
+  press(app, '\x15');
+  typeText(app, '(');
+  await waitFor(() => app.search.state === 'error');
+  assert.match(app.search.summary(), /bad pattern/);
+  press(app, '\x1b');
+});

@@ -12,6 +12,7 @@ import { configPath, ensureConfigFile, loadConfig } from './config.js';
 import { setHidden } from './explorer.js';
 import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
+import { SearchView } from './search.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
@@ -27,7 +28,7 @@ const NULL_OUT = { write() {}, columns: 80, rows: 24 };
 // The letters come from the settings file ("keys").
 // Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common),
 // and the only letters where plain Ctrl may stand in for Ctrl+Shift.
-const NO_LEGACY = new Set(['detach']);
+const NO_LEGACY = new Set(['detach', 'search']);
 const LEGACY_LETTERS = new Set(['t', 'w', 'e', 'o', 'p', 'q']);
 const CHORDS = new Set(['terminal', 'window']);
 
@@ -85,6 +86,7 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
      then s      split the editor in two              then o / Tab  other half
   {explorer}              explorer (press again to go back)
   {open}              open a file by name (fuzzy search)
+  {search}              search in every file; F4 / Shift+F4 step through results
   {palette}              command palette
   {detach}              detach: leave everything running, come back with "ase"
   {quit}              quit ({quit} again or y to confirm)
@@ -173,6 +175,8 @@ export class App {
     this.palette = null;
     this.prompt = null;
     this.textIn = null; // one-line input in the status bar
+    this.search = null; // search-in-files view (kept, so F4 can step through results)
+    this.searchOpen = false;
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
@@ -327,6 +331,12 @@ export class App {
       }
     } else if (this.prompt) {
       if (this.prompt.onKey(k)) this.prompt = null;
+    } else if (this.searchOpen) {
+      const r = this.search.handleKey(k);
+      if (r?.close) {
+        this.searchOpen = false;
+        if (r.open) this.openResult(r.open);
+      }
     } else if (this.palette) {
       const r = this.palette.handleKey(k);
       if (r?.close) {
@@ -374,6 +384,7 @@ export class App {
     else if (p.what === 'explorer') this.toggleExplorer();
     else if (p.what === 'palette') this.palette = new Palette(this.commands());
     else if (p.what === 'open') this.quickOpen();
+    else if (p.what === 'search') this.openSearch();
     else if (p.what === 'quit') this.askQuit();
     else if (p.what === 'detach') this.detach();
   }
@@ -411,6 +422,7 @@ export class App {
     }
     if (this.focus === 'explorer') {
       if (k.name === 'paste') return;
+      if (k.name === 'f4' && !k.ctrl && !k.alt) return this.stepResult(k.shift ? -1 : 1);
       const r = this.explorer.handleKey(k);
       if (r?.open) this.openFile(r.open);
       else if (r?.action === 'add') this.explorerAdd();
@@ -423,6 +435,7 @@ export class App {
       }
       return;
     }
+    if (k.name === 'f4' && !k.ctrl && !k.alt) return this.stepResult(k.shift ? -1 : 1);
     const d = this.curDoc();
     if (!d) {
       if (k.name === 'enter') this.toggleExplorer();
@@ -790,6 +803,37 @@ export class App {
     this.palette = new Palette(items, { title: 'OPEN FILE', note: partial ? '+ (stopped early)' : ' files', boost });
   }
 
+  openSearch() {
+    if (!this.search) this.search = new SearchView({ root: this.cwd, rel: (p) => this.rel(p), onChange: () => this.requestRender() });
+    const d = this.focus === 'editor' ? this.curDoc() : null;
+    const sel = d?.selRange() ? d.selText() : '';
+    if (sel && !sel.includes('\n') && sel !== this.search.query) {
+      this.search.input = new LineInput(sel);
+      this.search.schedule(0);
+    } else if (this.search.query && this.search.state !== 'searching') this.search.schedule(0); // files may have changed
+    this.searchOpen = true;
+  }
+
+  // Open a search result with the match selected.
+  openResult(r) {
+    if (!r) return;
+    this.openFile(r.file);
+    const d = this.curDoc();
+    if (d?.file !== r.file) return;
+    const y = Math.min(r.line - 1, d.lines.length - 1);
+    d.anchor = { cy: y, cx: Math.min(r.col, d.lines[y].length) };
+    d.cy = y;
+    d.setX(Math.min(r.col + r.len, d.lines[y].length));
+    d.centerNext = true;
+    this.focusEditor();
+  }
+
+  stepResult(dir) {
+    if (!this.search?.results.length) return this.flash(`no search results - Alt+${this.key('search')} searches every file`);
+    this.openResult(this.search.step(dir));
+    this.flash(`result ${this.search.sel + 1} of ${this.search.results.length}   F4 next   Shift+F4 previous`);
+  }
+
   explorerBase() {
     const n = this.explorer.selected;
     return n.dir ? n.path : path.dirname(n.path);
@@ -1005,6 +1049,9 @@ export class App {
       { label: 'File: Rename', keys: 'r (explorer)', run: () => this.explorerRename() },
       { label: 'File: Delete', keys: 'd (explorer)', run: () => this.explorerDelete() },
       { label: 'Edit: Find', keys: 'Ctrl+F', run: () => this.findBar() },
+      { label: 'Search: Find in all files', keys: `${P}${this.key('search')}`, run: () => this.openSearch() },
+      { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
+      { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
       { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
       { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
@@ -1111,7 +1158,8 @@ export class App {
     if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
     if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
     const statusCursor = this.drawStatus(W, H);
-    if (this.palette) cursor = this.palette.render(scr);
+    if (this.searchOpen) cursor = this.search.render(scr);
+    else if (this.palette) cursor = this.palette.render(scr);
     else if (this.textIn) cursor = statusCursor;
     else if (this.prompt || this.chord) cursor = null;
     scr.flush(cursor);
@@ -1204,10 +1252,11 @@ export class App {
       [cs('window'), '1-9', 'windows', 'x close  s split  < > cycle'],
       [cs('explorer'), '', 'explorer', 'a new  r rename  d delete'],
       [cs('open'), '', 'open file', 'fuzzy search by name'],
+      [cs('search'), '', 'search', 'in every file, F4 next result'],
       [cs('palette'), '', 'commands', 'type to filter'],
       [cs('quit'), '', 'quit', ''],
     ];
-    if (this.session) rows.splice(5, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
+    if (this.session) rows.splice(6, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
     const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
     const wide = r.w >= 64;
     const rowW = wide ? 62 : 33;
@@ -1317,8 +1366,8 @@ export class App {
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
     const k = (w) => K(this.key(w));
-    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
-    const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
+    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
+    const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
     const note = this.note && this.note.until > Date.now() ? this.note : null;

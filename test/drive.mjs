@@ -283,6 +283,20 @@ const scenarios = {
     expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
   },
 
+  async search() {
+    await sleep(4000);
+    await send('\x1bf', 300);
+    await type('splitRects', 2500);
+    snap('search in files');
+    expect('results list file:line', (t) => /src\/app\.js:\d+/.test(t) && /matches in \d+ file/.test(t));
+    if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '6-search.json'));
+    await send(keys.enter, 800);
+    expect('Enter opens the file at the match', (t) => t.includes('[1:app.js]') && t.includes('splitRects'));
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+  },
+
   async look() {
     await sleep(4000);
     snap('first screen');
