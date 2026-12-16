@@ -9,6 +9,8 @@ import { parseOne } from '../src/input.js';
 import { App } from '../src/app.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// Never read the real user's settings in tests.
+process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
 const key = (s) => parseOne(s, true).key;
 
 function fakeTerm(label) {
@@ -296,4 +298,35 @@ test('terminal split starts a second shell beside the first', () => {
   app.onTermExit(app.terms[2], 0);
   assert.equal(app.panes.term, null, 'when the other shell exits the panel joins');
   assert.equal(app.termIdx, 0);
+});
+
+test('settings: remapped keys, live reload on save', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ase-cfg-')), 'config.json');
+  process.env.ASE_CONFIG = file;
+  try {
+    const app = makeApp('legacy');
+    press(app, '\x1bp');
+    typeText(app, 'open settings');
+    press(app, '\r');
+    assert.ok(fs.existsSync(file), 'template written');
+    const d = app.curDoc();
+    assert.equal(d.file, file);
+    // swap the terminal key to y and tab size to 2, then save
+    d.lines = d.lines.map((l) => l.replace('"terminal": "t"', '"terminal": "y"').replace('"tabSize": 4', '"tabSize": 2'));
+    d.dirty = true;
+    press(app, '\x13');
+    assert.equal(app.note.text, 'settings applied');
+    press(app, '\x1by');
+    assert.equal(app.chord?.what, 'terminal', 'Alt+Y is the terminal key now');
+    press(app, '\x1b');
+    press(app, '\x1bt');
+    assert.equal(app.chord, null, 'Alt+T no longer is');
+    // a broken file keeps the old settings and says where it broke
+    fs.writeFileSync(file, '{\n  "tabSize": 3,\n  oops\n}');
+    app.reloadSettings();
+    assert.match(app.note.text, /line 3/);
+    assert.equal(app.prefix.y, 'terminal');
+  } finally {
+    process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
+  }
 });

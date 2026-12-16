@@ -28,9 +28,13 @@ function onPath(exe) {
   return null;
 }
 
+// Settings from the config file.
+export const termPrefs = { shell: null, scrollback: 5000 };
+
 export function defaultShell() {
-  if (process.env.ASE_SHELL) {
-    const [file, ...args] = process.env.ASE_SHELL.split(' ').filter(Boolean);
+  const want = process.env.ASE_SHELL || termPrefs.shell;
+  if (want) {
+    const [file, ...args] = Array.isArray(want) ? want : want.split(' ').filter(Boolean);
     return { file, args };
   }
   if (process.platform === 'win32') {
@@ -69,7 +73,7 @@ export class TermSession {
     this.cols = cols;
     this.rows = rows;
     this.exited = false;
-    this.term = new Terminal({ cols, rows, scrollback: 5000, allowProposedApi: true });
+    this.term = new Terminal({ cols, rows, scrollback: termPrefs.scrollback, allowProposedApi: true });
     this.proc = pty.spawn(sh.file, sh.args, {
       name: 'xterm-256color',
       cols,

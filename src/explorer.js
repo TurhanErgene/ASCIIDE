@@ -17,7 +17,13 @@ function isDir(p) {
   }
 }
 
-const HIDDEN = new Set(['.git', '.hg', '.svn', '.DS_Store']);
+const BASE_HIDDEN = ['.git', '.hg', '.svn', '.DS_Store'];
+let HIDDEN = new Set(BASE_HIDDEN);
+
+// Extra names to hide (the "exclude" setting).
+export function setHidden(names = []) {
+  HIDDEN = new Set([...BASE_HIDDEN, ...names]);
+}
 
 function load(n) {
   try {

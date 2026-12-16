@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // Folders never worth listing in quick-open.
-const SKIP = new Set(['.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.cache', '.idea', '.tox', '.mypy_cache']);
+const BASE_SKIP = ['.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.cache', '.idea', '.tox', '.mypy_cache', '.DS_Store'];
+let SKIP = new Set(BASE_SKIP);
+
+// Extra names to leave out (the "exclude" setting).
+export function setSkipped(names = []) {
+  SKIP = new Set([...BASE_SKIP, ...names]);
+  cache = null;
+}
 
 let cache = null;
 

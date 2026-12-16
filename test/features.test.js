@@ -128,3 +128,26 @@ test('session messages survive being split across packets', () => {
   for (let i = 0; i < wire.length; i += 7) sock.emit('data', wire.slice(i, i + 7));
   assert.deepEqual(got, [{ t: 'out', d: 'a\nb' }, { t: 'bye', reason: 'quit' }]);
 });
+
+import { parseJsonc, normalize, TEMPLATE } from '../src/config.js';
+
+test('settings files allow comments and trailing commas', () => {
+  const v = parseJsonc('// top\n{\n  "a": "x // not a comment", /* b */\n  "list": [1, 2,],\n}\n');
+  assert.deepEqual(v, { a: 'x // not a comment', list: [1, 2] });
+  assert.throws(() => parseJsonc('{\n  "a": 1\n  "b": 2\n}'), /line 3/);
+});
+
+test('the settings template is valid and complete', () => {
+  const { cfg, warnings } = normalize(parseJsonc(TEMPLATE));
+  assert.deepEqual(warnings, []);
+  assert.equal(cfg.keys.terminal, 't');
+  assert.deepEqual(cfg.exclude, ['dist', 'build']);
+});
+
+test('bad settings are reported and ignored', () => {
+  const { cfg, warnings } = normalize({ tabSize: 99, keys: { window: 't' }, colors: { accent: 'red', keyword: '#ff00aa' }, nope: 1 });
+  assert.equal(cfg.tabSize, 4);
+  assert.equal(cfg.keys.window, 'w', 'a letter already taken is refused');
+  assert.equal(cfg.colors.keyword, '#ff00aa');
+  assert.equal(warnings.length, 4);
+});

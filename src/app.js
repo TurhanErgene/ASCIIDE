@@ -3,14 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { Screen } from './screen.js';
 import { createInputParser, encodeForPty, keyLabel } from './input.js';
-import { T } from './theme.js';
+import { T, setColors } from './theme.js';
 import { box, inner, tabs } from './ui.js';
 import { Explorer } from './explorer.js';
-import { Doc } from './editor.js';
-import { TermSession } from './terminal.js';
+import { Doc, editorPrefs } from './editor.js';
+import { TermSession, termPrefs } from './terminal.js';
+import { configPath, ensureConfigFile, loadConfig } from './config.js';
+import { setHidden } from './explorer.js';
 import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
-import { listFiles, forgetFiles, gitBranch } from './files.js';
+import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
@@ -22,9 +24,11 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const NULL_OUT = { write() {}, columns: 80, rows: 24 };
 
 // Global keys: Ctrl+Shift+<key>, or Alt+<key> wherever Ctrl+Shift can't get through.
-const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', o: 'open', p: 'palette', q: 'quit', d: 'detach' };
-// Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common).
+// The letters come from the settings file ("keys").
+// Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common),
+// and the only letters where plain Ctrl may stand in for Ctrl+Shift.
 const NO_LEGACY = new Set(['detach']);
+const LEGACY_LETTERS = new Set(['t', 'w', 'e', 'o', 'p', 'q']);
 const CHORDS = new Set(['terminal', 'window']);
 
 // After the T or W prefix: a digit picks slot 1-9, these keys do the rest.
@@ -69,22 +73,22 @@ const HELP = `ASE ${VERSION} - keyboard reference
 
 Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
 
-  T  then 1-9    go to terminal N (an empty slot starts a new shell)
+  {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
      then m      maximize panel        then h    show / hide panel
      then < >    previous / next       then t    focus terminal
      then + -    taller / shorter panel
      then s      split: a second shell side by side   then o / Tab  other half
-  W  then 1-9    go to window N
+  {window}  then 1-9    go to window N
      then x      close window          then < >  previous / next
      then w      focus editor          then e    focus explorer
      then s      split the editor in two              then o / Tab  other half
-  E              explorer (press again to go back)
-  O              open a file by name (fuzzy search)
-  P              command palette
-  D              detach: leave everything running, come back with "ase"
-  Q              quit (Q again or y to confirm)
-  Esc            cancel a pending T / W
+  {explorer}              explorer (press again to go back)
+  {open}              open a file by name (fuzzy search)
+  {palette}              command palette
+  {detach}              detach: leave everything running, come back with "ase"
+  {quit}              quit ({quit} again or y to confirm)
+  Esc            cancel a pending {terminal} / {window}
 
 Explorer
   Up/Down j/k    move                  Right/l   expand / open
@@ -103,6 +107,11 @@ Editor windows
 
 Terminals
   Every key goes to the shell.   Shift+PgUp / Shift+PgDn scrollback.
+
+Settings
+  Command palette > "Settings: Open settings file" ({path}).
+  Saving it applies the changes at once: shell, key letters, tab size,
+  colours, panel height, hidden names.
 
 Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
@@ -177,6 +186,10 @@ export class App {
     this.lastRender = 0;
     this.exiting = false;
     this.who = whoLabel(cwd);
+    this.cfg = null;
+    this.prefix = {};
+    const msg = this.applyConfig(loadConfig(), true);
+    if (msg) this.flash(msg);
     this.keylog = process.env.ASE_KEYLOG || null; // debug: append every parsed key to this file
   }
 
@@ -342,11 +355,11 @@ export class App {
 
   // Is this key one of the global prefixes (T W E P Q)?
   matchPrefix(k) {
-    const what = Object.hasOwn(PREFIX, k.name) ? PREFIX[k.name] : null;
+    const what = Object.hasOwn(this.prefix, k.name) ? this.prefix[k.name] : null;
     if (!what) return null;
     if (k.alt && !k.ctrl) return { what };
     if (k.ctrl && k.shift && !k.alt) return { what };
-    if (NO_LEGACY.has(what)) return null;
+    if (NO_LEGACY.has(what) || !LEGACY_LETTERS.has(k.name)) return null;
     // A classic terminal sends Ctrl+T for Ctrl+Shift+T. Outside a shell that
     // is unambiguous enough; inside one, only T and W listen, with passthrough.
     if (k.ctrl && !k.shift && !k.alt && k.legacy && this.kbd !== 'kitty') {
@@ -381,7 +394,7 @@ export class App {
     const again = this.matchPrefix(k)?.what === c.what;
     const act = (c.what === 'terminal' ? TERM_KEYS : WIN_KEYS)[again ? 'again' : plain ? k.name : ''];
     if (act) return act(this);
-    this.flash(`${c.what === 'terminal' ? 'T' : 'W'} then ${keyLabel(k)}: nothing bound to that`);
+    this.flash(`${this.key(c.what)} then ${keyLabel(k)}: nothing bound to that`);
   }
 
   routeKey(k) {
@@ -567,7 +580,7 @@ export class App {
   }
 
   selectWindow(i) {
-    if (!this.wins[i]) return this.flash(`window ${i + 1} is empty - open a file from the explorer (E)`);
+    if (!this.wins[i]) return this.flash(`window ${i + 1} is empty - open a file from the explorer (${this.key('explorer')})`);
     if (this.panes.editor && i === this.panes.editor.other) return this.otherEditorPane();
     this.winIdx = i;
     this.panelMax = false;
@@ -589,7 +602,7 @@ export class App {
 
   placeDoc(doc) {
     const slot = this.wins.findIndex((d) => !d);
-    if (slot < 0) return this.flash('! all 9 windows are in use - close one with W then x');
+    if (slot < 0) return this.flash(`! all 9 windows are in use - close one with ${this.key('window')} then x`);
     this.wins[slot] = doc;
     this.selectWindow(slot);
   }
@@ -609,7 +622,8 @@ export class App {
   openHelp() {
     const have = this.wins.findIndex((d) => d && d.title === 'keys' && !d.file);
     if (have >= 0) return this.selectWindow(have);
-    this.placeDoc(new Doc({ title: 'keys', text: HELP, readOnly: true }));
+    const text = HELP.replace(/\{(\w+)\}/g, (_, w) => (w === 'path' ? configPath().replace(/\\/g, '/') : this.key(w)));
+    this.placeDoc(new Doc({ title: 'keys', text, readOnly: true }));
   }
 
   closeWindow() {
@@ -644,6 +658,54 @@ export class App {
       }
       return k.name === 'escape' || k.name === 'n';
     });
+  }
+
+  // Upper-case letter of a global key, for hints.
+  key(what) {
+    return (this.cfg?.keys[what] || '?').toUpperCase();
+  }
+
+  // Apply loaded settings. Returns a message for the status bar, or null.
+  applyConfig({ cfg, warnings = [], error = null }, first = false) {
+    if (!cfg) return `! ${error}`;
+    this.cfg = cfg;
+    setColors(cfg.colors);
+    editorPrefs.tabSize = cfg.tabSize;
+    editorPrefs.insertSpaces = cfg.insertSpaces;
+    termPrefs.shell = cfg.shell;
+    termPrefs.scrollback = cfg.scrollback;
+    this.prefix = Object.fromEntries(Object.entries(cfg.keys).map(([what, l]) => [l, what]));
+    setHidden(cfg.exclude);
+    setSkipped(cfg.exclude);
+    this.panelRatio = cfg.panelHeight;
+    if (first) this.sidebar = cfg.sidebar;
+    else {
+      this.explorer.refresh();
+      this.scr.resize(this.scr.cols, this.scr.rows); // repaint everything in the new colours
+    }
+    if (error) return `! ${error}`;
+    if (warnings.length) return `! settings: ${warnings[0]}${warnings.length > 1 ? ` (and ${warnings.length - 1} more)` : ''}`;
+    return first ? null : 'settings applied';
+  }
+
+  openSettings() {
+    const file = configPath();
+    let made = false;
+    try {
+      made = ensureConfigFile(file);
+    } catch (e) {
+      return this.flash(`! cannot create ${file}: ${e.message}`);
+    }
+    this.openFile(file);
+    const d = this.curDoc();
+    if (d?.file === file) {
+      d.onSave = () => this.applyConfig(loadConfig(file));
+      if (made) this.flash('new settings file - change what you like, Ctrl+S applies it');
+    }
+  }
+
+  reloadSettings() {
+    this.flash(this.applyConfig(loadConfig()) || 'settings applied');
   }
 
   toggleTermSplit() {
@@ -695,7 +757,7 @@ export class App {
     this.panes.editor = { other, right: true };
     this.winIdx = next ?? -1;
     this.setFocus('editor');
-    if (next === undefined) this.flash('split: open a file (E or O) or pick a window (W then 1-9) for this half');
+    if (next === undefined) this.flash(`split: open a file (${this.key('explorer')} or ${this.key('open')}) or pick a window (${this.key('window')} then 1-9) for this half`);
   }
 
   otherEditorPane() {
@@ -878,8 +940,7 @@ export class App {
     const d = this.curDoc();
     if (!d) return this.flash('no window to save');
     try {
-      d.save();
-      this.flash(`saved ${d.title}`);
+      this.flash(d.save() || `saved ${d.title}`);
     } catch (e) {
       this.flash(`! ${e.message}`);
     }
@@ -919,37 +980,40 @@ export class App {
 
   commands() {
     const P = this.kbd === 'kitty' ? 'C-S-' : 'Alt+';
+    const [Tk, Wk] = [this.key('terminal'), this.key('window')];
     return [
-      { label: 'Terminal: New terminal', keys: `${P}T n`, run: () => this.newTerminal() },
-      { label: 'Terminal: Close terminal', keys: `${P}T x`, run: () => this.closeTerminal() },
-      { label: 'Terminal: Focus terminal', keys: `${P}T t`, run: () => this.focusTerminal() },
-      { label: 'Terminal: Maximize / restore panel', keys: `${P}T m`, run: () => this.toggleMax() },
-      { label: 'Terminal: Show / hide panel', keys: `${P}T h`, run: () => this.togglePanel() },
-      { label: 'Terminal: Next terminal', keys: `${P}T >`, run: () => this.cycleTerminal(1) },
-      { label: 'Terminal: Previous terminal', keys: `${P}T <`, run: () => this.cycleTerminal(-1) },
-      { label: 'Window: Focus editor', keys: `${P}W w`, run: () => this.focusEditor() },
-      { label: 'Window: Close window', keys: `${P}W x`, run: () => this.closeWindow() },
-      { label: 'Window: Next window', keys: `${P}W >`, run: () => this.cycleWindow(1) },
-      { label: 'Window: Previous window', keys: `${P}W <`, run: () => this.cycleWindow(-1) },
-      { label: 'Terminal: Split / join panel', keys: `${P}T s`, run: () => this.toggleTermSplit() },
-      { label: 'Terminal: Other half of the split', keys: `${P}T o`, run: () => this.otherTermPane() },
-      { label: 'Window: Split / join editor', keys: `${P}W s`, run: () => this.toggleEditorSplit() },
-      { label: 'Window: Other half of the split', keys: `${P}W o`, run: () => this.otherEditorPane() },
-      { label: 'Terminal: Taller panel', keys: `${P}T +`, run: () => this.resizePanel(0.05) },
-      { label: 'Terminal: Shorter panel', keys: `${P}T -`, run: () => this.resizePanel(-0.05) },
-      { label: 'File: Open file by name', keys: `${P}O`, run: () => this.quickOpen() },
+      { label: 'Terminal: New terminal', keys: `${P}${Tk} n`, run: () => this.newTerminal() },
+      { label: 'Terminal: Close terminal', keys: `${P}${Tk} x`, run: () => this.closeTerminal() },
+      { label: 'Terminal: Focus terminal', keys: `${P}${Tk} t`, run: () => this.focusTerminal() },
+      { label: 'Terminal: Maximize / restore panel', keys: `${P}${Tk} m`, run: () => this.toggleMax() },
+      { label: 'Terminal: Show / hide panel', keys: `${P}${Tk} h`, run: () => this.togglePanel() },
+      { label: 'Terminal: Next terminal', keys: `${P}${Tk} >`, run: () => this.cycleTerminal(1) },
+      { label: 'Terminal: Previous terminal', keys: `${P}${Tk} <`, run: () => this.cycleTerminal(-1) },
+      { label: 'Window: Focus editor', keys: `${P}${Wk} w`, run: () => this.focusEditor() },
+      { label: 'Window: Close window', keys: `${P}${Wk} x`, run: () => this.closeWindow() },
+      { label: 'Window: Next window', keys: `${P}${Wk} >`, run: () => this.cycleWindow(1) },
+      { label: 'Window: Previous window', keys: `${P}${Wk} <`, run: () => this.cycleWindow(-1) },
+      { label: 'Terminal: Split / join panel', keys: `${P}${Tk} s`, run: () => this.toggleTermSplit() },
+      { label: 'Terminal: Other half of the split', keys: `${P}${Tk} o`, run: () => this.otherTermPane() },
+      { label: 'Window: Split / join editor', keys: `${P}${Wk} s`, run: () => this.toggleEditorSplit() },
+      { label: 'Window: Other half of the split', keys: `${P}${Wk} o`, run: () => this.otherEditorPane() },
+      { label: 'Terminal: Taller panel', keys: `${P}${Tk} +`, run: () => this.resizePanel(0.05) },
+      { label: 'Terminal: Shorter panel', keys: `${P}${Tk} -`, run: () => this.resizePanel(-0.05) },
+      { label: 'File: Open file by name', keys: `${P}${this.key('open')}`, run: () => this.quickOpen() },
       { label: 'File: Save', keys: 'Ctrl+S', run: () => this.save() },
       { label: 'File: New file', keys: 'a (explorer)', run: () => this.explorerAdd() },
       { label: 'File: Rename', keys: 'r (explorer)', run: () => this.explorerRename() },
       { label: 'File: Delete', keys: 'd (explorer)', run: () => this.explorerDelete() },
       { label: 'Edit: Find', keys: 'Ctrl+F', run: () => this.findBar() },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
-      { label: 'View: Explorer', keys: `${P}E`, run: () => this.toggleExplorer() },
+      { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
       { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
-      { label: 'ASE: Detach (keep everything running)', keys: `${P}D`, run: () => this.detach() },
-      { label: 'ASE: Quit', keys: `${P}Q`, run: () => this.askQuit() },
+      { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
+      { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
+      { label: 'ASE: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
+      { label: 'ASE: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },
     ];
   }
 
@@ -962,7 +1026,8 @@ export class App {
     const h = H - 2;
     const L = { side: null, editor: null, panel: null };
     let sw = 0;
-    if (this.sidebar) sw = W < 70 ? (this.focus === 'explorer' ? W : 0) : clamp(Math.round(W * 0.22), 24, 36);
+    const want = this.cfg?.sidebarWidth ? Math.min(this.cfg.sidebarWidth, W - 30) : clamp(Math.round(W * 0.22), 24, 36);
+    if (this.sidebar) sw = W < 70 ? (this.focus === 'explorer' ? W : 0) : want;
     if (sw) L.side = { x: 0, y, w: sw, h };
     const rx = sw;
     const rw = W - sw;
@@ -1070,7 +1135,7 @@ export class App {
   drawExplorer(r) {
     const f = this.focus === 'explorer';
     box(this.scr, r, f);
-    tabs(this.scr, r, [{ label: 'EXPLORER', active: true }], f, 'E');
+    tabs(this.scr, r, [{ label: 'EXPLORER', active: true }], f, this.key('explorer'));
     this.explorer.render(this.scr, inner(r), f);
   }
 
@@ -1089,12 +1154,13 @@ export class App {
     this.wins.forEach((d, i) => {
       if (d) items.push({ label: `${i + 1}:${d.title}${d.dirty ? '*' : ''}`, active: i === idx });
     });
-    tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, split ? 'W s o' : 'W 1-9');
+    const Wk = this.key('window');
+    tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, split ? `${Wk} s o` : `${Wk} 1-9`);
     const d = this.wins[idx];
     if (d) return d.render(this.scr, inner(r), f);
     const ir = inner(r);
     if (split && items.length) {
-      const lines = ['this half is empty', '', 'W then 1-9   show a window here', 'E or O       open a file into it'];
+      const lines = ['this half is empty', '', `${Wk} then 1-9   show a window here`, `${this.key('explorer')} or ${this.key('open')}       open a file into it`];
       lines.forEach((l, k) => this.scr.text(ir.x + 2, ir.y + 1 + k, truncate(l, ir.w - 3), k ? T.dim : T.text));
     } else this.drawWelcome(ir);
     return null;
@@ -1117,10 +1183,10 @@ export class App {
     });
     const t = this.terms[idx];
     const back = t?.scrolledBack || 0;
-    tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, back ? `scrollback -${back}` : 'T 1-9');
+    tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, back ? `scrollback -${back}` : `${this.key('terminal')} 1-9`);
     const ir = inner(r);
     if (!t) {
-      const msg = 'no terminal open - Ctrl+Shift+T (or Alt+T) then 1';
+      const msg = `no terminal open - Alt+${this.key('terminal')} (or Ctrl+Shift+${this.key('terminal')}) then 1`;
       this.scr.text(ir.x + Math.max(0, Math.floor((ir.w - msg.length) / 2)), ir.y + Math.floor(ir.h / 2), truncate(msg, ir.w), T.dim);
       return null;
     }
@@ -1132,15 +1198,16 @@ export class App {
 
   drawWelcome(r) {
     const s = this.scr;
+    const cs = (w) => `Ctrl+Shift+${this.key(w)}`;
     const rows = [
-      ['Ctrl+Shift+T', '1-9', 'terminals', 'n new  x close  m max  h hide'],
-      ['Ctrl+Shift+W', '1-9', 'windows', 'x close  < > cycle'],
-      ['Ctrl+Shift+E', '', 'explorer', 'a new  r rename  d delete'],
-      ['Ctrl+Shift+O', '', 'open file', 'fuzzy search by name'],
-      ['Ctrl+Shift+P', '', 'commands', 'type to filter'],
-      ['Ctrl+Shift+Q', '', 'quit', ''],
+      [cs('terminal'), '1-9', 'terminals', 'n new  s split  m max  h hide'],
+      [cs('window'), '1-9', 'windows', 'x close  s split  < > cycle'],
+      [cs('explorer'), '', 'explorer', 'a new  r rename  d delete'],
+      [cs('open'), '', 'open file', 'fuzzy search by name'],
+      [cs('palette'), '', 'commands', 'type to filter'],
+      [cs('quit'), '', 'quit', ''],
     ];
-    if (this.session) rows.splice(5, 0, ['Alt+D', '', 'detach', 'keeps running; "ase" brings it back']);
+    if (this.session) rows.splice(5, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
     const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
     const wide = r.w >= 64;
     const rowW = wide ? 62 : 33;
@@ -1207,7 +1274,7 @@ export class App {
     }
     if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
     const d = this.curDoc();
-    if (!d) return 'Enter or Ctrl+Shift+E: browse files    Ctrl+Shift+T then 1-9: terminals';
+    if (!d) return `Enter or Alt+${this.key('explorer')}: browse files    Alt+${this.key('terminal')} then 1-9: terminals`;
     return `${d.file ? this.rel(d.file) : d.title}${d.dirty ? ' *' : ''}    ${d.status()}`;
   }
 
@@ -1237,7 +1304,7 @@ export class App {
       return;
     }
     if (this.chord) {
-      const x = s.text(0, y, this.chord.what === 'terminal' ? ' T > ' : ' W > ', T.chord);
+      const x = s.text(0, y, ` ${this.key(this.chord.what)} > `, T.chord);
       this.drawHint(x + 1, y, W - x - 2, this.chordHint(this.chord));
       return;
     }
@@ -1249,8 +1316,9 @@ export class App {
       : ' WELCOME ';
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
-    const long = `${P} ${K('T')} term ${K('W')} win ${K('E')} files ${K('P')} cmds ${this.session ? `${K('D')} detach ` : ''}${K('Q')} quit  `;
-    const short = `${P}${K('T')}${K('W')}${K('E')}${K('P')}${this.session ? K('D') : ''}${K('Q')} `;
+    const k = (w) => K(this.key(w));
+    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
+    const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
     const note = this.note && this.note.until > Date.now() ? this.note : null;

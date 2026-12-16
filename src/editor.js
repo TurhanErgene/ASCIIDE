@@ -7,7 +7,8 @@ import { detectLang, tokenize } from './highlight.js';
 // A plain-text editing window: cursor, selection, scrolling, auto-indent,
 // undo/redo, search and syntax colours.
 
-const TAB = 4;
+// Indent settings (the settings file changes them).
+export const editorPrefs = { tabSize: 4, insertSpaces: true };
 const MAX_BYTES = 8 * 1024 * 1024;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isWord = (c) => /[\p{L}\p{N}_]/u.test(c);
@@ -16,8 +17,10 @@ const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
 const before = (a, b) => a.cy < b.cy || (a.cy === b.cy && a.cx < b.cx);
 const MOVES = new Set(['up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown']);
 
+const outdentRe = () => new RegExp(`^(\\t| {1,${editorPrefs.tabSize}})`);
+
 function cpWidth(cp, v) {
-  if (cp === 9) return TAB - (v % TAB);
+  if (cp === 9) return editorPrefs.tabSize - (v % editorPrefs.tabSize);
   return charWidth(cp);
 }
 
@@ -61,7 +64,9 @@ export class Doc {
     this.lines = text.split(/\r?\n/);
     this.readOnly = readOnly;
     this.dirty = false;
-    this.useTabs = this.lines.some((l) => l.startsWith('\t'));
+    const tabbed = this.lines.some((l) => l.startsWith('\t'));
+    const spaced = this.lines.some((l) => /^ {2,}\S/.test(l));
+    this.useTabs = tabbed || (!spaced && !editorPrefs.insertSpaces);
     this.cy = 0;
     this.cx = 0;
     this.want = 0; // remembered column for up/down
@@ -100,6 +105,7 @@ export class Doc {
     fs.writeFileSync(this.file, this.lines.join(this.eol));
     this.dirty = false;
     this.lastKind = '';
+    return this.onSave?.() || null; // a message for the status bar, if any
   }
 
   line() {
@@ -244,7 +250,7 @@ export class Doc {
     const l = this.line();
     if (this.cx > 0) {
       let n = isLow(l.charCodeAt(this.cx - 1)) && this.cx >= 2 ? 2 : 1;
-      if (!this.useTabs && /^ +$/.test(l.slice(0, this.cx))) n = ((this.cx - 1) % TAB) + 1; // soft tab
+      if (!this.useTabs && /^ +$/.test(l.slice(0, this.cx))) n = ((this.cx - 1) % editorPrefs.tabSize) + 1; // soft tab
       this.lines[this.cy] = l.slice(0, this.cx - n) + l.slice(this.cx);
       this.setX(this.cx - n);
     } else {
@@ -277,12 +283,12 @@ export class Doc {
       // indent / outdent every selected line
       if (!this.edit('indent')) return;
       const last = r.b.cx === 0 ? r.b.cy - 1 : r.b.cy;
-      const unit = this.useTabs ? '\t' : ' '.repeat(TAB);
+      const unit = this.useTabs ? '\t' : ' '.repeat(editorPrefs.tabSize);
       for (let y = r.a.cy; y <= last; y++) {
         const l = this.lines[y];
         let d;
         if (out) {
-          const m = l.match(/^(\t| {1,4})/);
+          const m = l.match(outdentRe());
           if (!m) continue;
           this.lines[y] = l.slice(m[0].length);
           d = -m[0].length;
@@ -297,7 +303,7 @@ export class Doc {
       return;
     }
     if (out) {
-      const m = this.line().match(/^(\t| {1,4})/);
+      const m = this.line().match(outdentRe());
       if (!m || !this.edit('indent')) return;
       this.lines[this.cy] = this.line().slice(m[0].length);
       this.setX(Math.max(0, this.cx - m[0].length));
@@ -305,7 +311,7 @@ export class Doc {
     }
     if (this.useTabs) return this.insertText('\t');
     const v = visCol(this.line(), this.cx);
-    this.insertText(' '.repeat(TAB - (v % TAB)));
+    this.insertText(' '.repeat(editorPrefs.tabSize - (v % editorPrefs.tabSize)));
   }
 
   // ------------------------------------------------------------ movement
@@ -420,8 +426,7 @@ export class Doc {
       switch (k.name) {
         case 's':
           try {
-            this.save();
-            msg = `saved ${this.title}`;
+            msg = this.save() || `saved ${this.title}`;
           } catch (e) {
             msg = `! ${e.message}`;
           }
@@ -557,6 +562,6 @@ export class Doc {
     const col = visCol(this.line(), this.cx) + 1;
     const r = this.selRange();
     const sel = r ? `  (${this.selText().length} selected)` : '';
-    return `Ln ${this.cy + 1}, Col ${col}${sel}  ${this.eol === '\r\n' ? 'CRLF' : 'LF'}  ${this.useTabs ? 'Tabs' : 'Spaces:4'}${this.readOnly ? '  [read-only]' : ''}`;
+    return `Ln ${this.cy + 1}, Col ${col}${sel}  ${this.eol === '\r\n' ? 'CRLF' : 'LF'}  ${this.useTabs ? 'Tabs' : `Spaces:${editorPrefs.tabSize}`}${this.readOnly ? '  [read-only]' : ''}`;
   }
 }
