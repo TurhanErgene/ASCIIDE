@@ -1,6 +1,8 @@
 // Chord logic, driven in-process with parsed keys and a fake shell.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseOne } from '../src/input.js';
@@ -34,8 +36,8 @@ function fakeTerm(label) {
   };
 }
 
-function makeApp(kbd) {
-  const app = new App({ cwd: root, input: {}, output: { write() {}, columns: 120, rows: 40 } });
+function makeApp(kbd, cwd = root) {
+  const app = new App({ cwd, input: {}, output: { write() {}, columns: 120, rows: 40 } });
   app.scr.resize(120, 40);
   app.requestRender = () => {};
   app.kbd = kbd;
@@ -43,7 +45,7 @@ function makeApp(kbd) {
   app.terms[1] = fakeTerm('two');
   app.termIdx = 0;
   app.focus = 'terminal';
-  app.openFile(path.join(root, 'package.json'));
+  if (cwd === root) app.openFile(path.join(root, 'package.json'));
   app.openHelp();
   app.selectTerminal(0);
   return app;
@@ -168,4 +170,79 @@ test('every UI state renders without throwing, at any size', () => {
     assert.ok(out.length > 0, `rendered at ${w}x${h}`);
     assert.ok(!/[^\x00-\x7f]/.test(out.replace(/\x1b\[[0-9;?<>]*[a-zA-Z]/g, '')), `chrome is pure ASCII at ${w}x${h}`);
   }
+});
+
+const typeText = (app, s) => [...s].forEach((c) => app.onKey(key(c)));
+
+test('explorer: add a file, rename it, delete it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-ws-'));
+  const app = makeApp('legacy', dir);
+  press(app, '\x1be', 'a');
+  assert.ok(app.textIn, 'name prompt open');
+  typeText(app, 'src/hello.js');
+  press(app, '\r');
+  assert.ok(fs.existsSync(path.join(dir, 'src', 'hello.js')), 'file created with its folder');
+  assert.equal(app.curDoc().title, 'hello.js', 'new file opened');
+  press(app, '\x1be');
+  assert.equal(app.explorer.selected.name, 'hello.js', 'explorer selects it');
+  press(app, 'r', '\x15');
+  typeText(app, 'main.js');
+  press(app, '\r');
+  assert.ok(fs.existsSync(path.join(dir, 'src', 'main.js')));
+  assert.equal(app.wins.find((d) => d?.file?.endsWith('main.js'))?.title, 'main.js', 'open window follows the rename');
+  press(app, 'd');
+  assert.match(app.prompt.text, /Delete src\/main\.js/);
+  press(app, 'y');
+  assert.ok(!fs.existsSync(path.join(dir, 'src', 'main.js')), 'deleted');
+  press(app, 'a');
+  typeText(app, 'docs/');
+  press(app, '\r');
+  assert.ok(fs.statSync(path.join(dir, 'src', 'docs')).isDirectory(), 'trailing slash makes a folder');
+});
+
+test('quick open finds files by fuzzy name', () => {
+  const app = makeApp('legacy');
+  press(app, '\x1bo');
+  assert.equal(app.palette.title, 'OPEN FILE');
+  typeText(app, 'edtr');
+  assert.equal(app.palette.items[0].label, 'src/editor.js');
+  press(app, '\r');
+  assert.equal(app.curDoc().title, 'editor.js');
+  assert.equal(app.focus, 'editor');
+});
+
+test('find bar, F3 and go to line', () => {
+  const app = makeApp('legacy');
+  press(app, '\x1bo');
+  typeText(app, 'src/app.js');
+  press(app, '\r');
+  const d = app.curDoc();
+  press(app, '\x06');
+  typeText(app, 'class App');
+  assert.equal(d.selText(), 'class App', 'live search selects the match');
+  assert.match(app.textIn.info(), /1 matches/);
+  press(app, '\x1b');
+  assert.equal(app.textIn, null);
+  assert.equal(d.search, '', 'highlights cleared');
+  press(app, '\x07');
+  typeText(app, '3:5');
+  press(app, '\r');
+  assert.deepEqual([d.cy, d.cx], [2, 4]);
+  press(app, '\x1bOR');
+  assert.equal(d.selText(), 'class App', 'F3 repeats the last search');
+});
+
+test('copy goes to the system clipboard with OSC 52, paste inserts it', () => {
+  const app = makeApp('legacy');
+  let written = '';
+  app.output = { write: (s) => (written += s) };
+  const d = new (app.curDoc().constructor)({ text: 'alpha beta' });
+  app.wins[3] = d;
+  app.selectWindow(3);
+  press(app, '\x1b[1;2C', '\x1b[1;2C', '\x1b[1;2C', '\x1b[1;2C', '\x1b[1;2C');
+  press(app, '\x03');
+  assert.equal(app.clip.text, 'alpha');
+  assert.ok(written.includes(`\x1b]52;c;${Buffer.from('alpha').toString('base64')}\x07`));
+  press(app, '\x1b[F', '\x16');
+  assert.equal(d.lines[0], 'alpha betaalpha');
 });

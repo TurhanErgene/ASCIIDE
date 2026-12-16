@@ -9,6 +9,8 @@ import { Explorer } from './explorer.js';
 import { Doc } from './editor.js';
 import { TermSession } from './terminal.js';
 import { Palette } from './palette.js';
+import { LineInput } from './lineinput.js';
+import { listFiles, forgetFiles, gitBranch } from './files.js';
 import { strWidth, truncate } from './width.js';
 
 export const VERSION = '0.1.0';
@@ -21,7 +23,7 @@ const ENTER_SCREEN = '\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?2004h\x1b[>1u\x1b[?u\x1b
 const LEAVE_SCREEN = '\x1b[<u\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l';
 
 // Global keys: Ctrl+Shift+<key>, or Alt+<key> wherever Ctrl+Shift can't get through.
-const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', p: 'palette', q: 'quit' };
+const PREFIX = { t: 'terminal', w: 'window', e: 'explorer', o: 'open', p: 'palette', q: 'quit' };
 const CHORDS = new Set(['terminal', 'window']);
 
 // After the T or W prefix: a digit picks slot 1-9, these keys do the rest.
@@ -36,6 +38,8 @@ const TERM_KEYS = {
   enter: (a) => a.focusTerminal(),
   again: (a) => a.focusTerminal(),
   left: cycleT(-1), right: cycleT(1), '<': cycleT(-1), '>': cycleT(1), ',': cycleT(-1), '.': cycleT(1),
+  '+': (a) => a.resizePanel(0.05), '=': (a) => a.resizePanel(0.05), '-': (a) => a.resizePanel(-0.05),
+  up: (a) => a.resizePanel(0.05), down: (a) => a.resizePanel(-0.05),
 };
 const WIN_KEYS = {
   x: (a) => a.closeWindow(),
@@ -64,10 +68,12 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
      then n      new terminal          then x    close terminal
      then m      maximize panel        then h    show / hide panel
      then < >    previous / next       then t    focus terminal
+     then + -    taller / shorter panel
   W  then 1-9    go to window N
      then x      close window          then < >  previous / next
      then w      focus editor          then e    focus explorer
   E              explorer (press again to go back)
+  O              open a file by name (fuzzy search)
   P              command palette
   Q              quit (Q again or y to confirm)
   Esc            cancel a pending T / W
@@ -75,11 +81,17 @@ Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
 Explorer
   Up/Down j/k    move                  Right/l   expand / open
   Left/h         collapse / parent     Enter     open file, toggle folder
-  PgUp/PgDn      page                  r         refresh
+  a              new file (end with / for a folder)
+  r / F2         rename                d / Del   delete (asks first)
+  y              copy path             R         refresh
 
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
+  Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
+  Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
+  Ctrl+G go to line (line or line:col)
   Ctrl+Left/Right by word    Ctrl+Home/End top/bottom    PgUp/PgDn page
+  Copy also goes to your computer's clipboard (OSC 52), even over SSH.
 
 Terminals
   Every key goes to the shell.   Shift+PgUp / Shift+PgDn scrollback.
@@ -128,6 +140,11 @@ export class App {
     this.chord = null; // pending T / W prefix
     this.palette = null;
     this.prompt = null;
+    this.textIn = null; // one-line input in the status bar
+    this.clip = null; // { text, line }
+    this.lastSearch = '';
+    this.panelRatio = 0.4;
+    this.branch = { at: 0, name: null };
     this.note = null;
     this.kbd = 'detecting'; // 'kitty' when Ctrl+Shift is reported exactly, else 'legacy'
     this.renderTimer = null;
@@ -213,7 +230,19 @@ export class App {
       fs.appendFileSync(this.keylog, JSON.stringify({ name, ctrl, alt, shift, legacy, enhanced, raw, kbd: this.kbd }) + '\n');
     }
     if (k.response) return this.onResponse(k);
-    if (this.prompt) {
+    if (this.textIn) {
+      const ti = this.textIn;
+      if (!ti.onKey?.(k)) {
+        const r = ti.line.handleKey(k);
+        if (r === 'submit') {
+          this.textIn = null;
+          ti.onSubmit?.(ti.line.value);
+        } else if (r === 'cancel') {
+          this.textIn = null;
+          ti.onCancel?.();
+        } else if (r === 'change') ti.onChange?.(ti.line.value);
+      }
+    } else if (this.prompt) {
       if (this.prompt.onKey(k)) this.prompt = null;
     } else if (this.palette) {
       const r = this.palette.handleKey(k);
@@ -260,6 +289,7 @@ export class App {
     if (CHORDS.has(p.what)) this.chord = p;
     else if (p.what === 'explorer') this.toggleExplorer();
     else if (p.what === 'palette') this.palette = new Palette(this.commands());
+    else if (p.what === 'open') this.quickOpen();
     else if (p.what === 'quit') this.askQuit();
   }
 
@@ -298,11 +328,44 @@ export class App {
       if (k.name === 'paste') return;
       const r = this.explorer.handleKey(k);
       if (r?.open) this.openFile(r.open);
+      else if (r?.action === 'add') this.explorerAdd();
+      else if (r?.action === 'rename') this.explorerRename();
+      else if (r?.action === 'delete') this.explorerDelete();
+      else if (r?.action === 'copyPath') {
+        const rel = this.rel(this.explorer.selected.path);
+        this.setClipboard(rel);
+        this.flash(`copied path ${rel}`);
+      }
       return;
     }
     const d = this.curDoc();
     if (!d) {
       if (k.name === 'enter') this.toggleExplorer();
+      return;
+    }
+    if (k.ctrl && !k.alt && !k.shift) {
+      if (k.name === 'c') {
+        const c = d.copyText();
+        this.setClipboard(c.text, c.line);
+        return this.flash(c.line ? 'copied line' : `copied ${c.text.length} characters`);
+      }
+      if (k.name === 'x') {
+        const c = d.cut();
+        if (!c) return this.flash('! this window is read-only');
+        this.setClipboard(c.text, c.line);
+        return;
+      }
+      if (k.name === 'v') {
+        if (!this.clip) return this.flash('clipboard is empty (your terminal pastes with its own paste key)');
+        if (d.readOnly) return this.flash('! this window is read-only');
+        return d.pasteClip(this.clip);
+      }
+      if (k.name === 'f') return this.findBar();
+      if (k.name === 'g') return this.gotoLineBar();
+    }
+    if (k.name === 'f3' && !k.ctrl && !k.alt) {
+      if (!this.lastSearch) return this.findBar();
+      if (!d.find(this.lastSearch, k.shift ? -1 : 1)) this.flash(`! no match for "${this.lastSearch}"`);
       return;
     }
     const msg = d.handleKey(k, this.editorPageH());
@@ -489,6 +552,173 @@ export class App {
     });
   }
 
+  askText(opts) {
+    this.textIn = { ...opts, line: new LineInput(opts.value || '') };
+  }
+
+  // Copy to ASE's clipboard and, via OSC 52, to the clipboard of the
+  // computer running the terminal (works over SSH where the terminal allows it).
+  setClipboard(text, line = false) {
+    this.clip = { text, line };
+    if (text.length < 100000) this.output.write(`\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
+  }
+
+  quickOpen() {
+    const { files, partial } = listFiles(this.cwd);
+    const items = files.map((f) => {
+      const rel = this.rel(f);
+      return { label: rel, match: rel, base: path.basename(rel).toLowerCase(), run: () => this.openFile(f) };
+    });
+    const boost = (it, q) => (it.base.includes(q) ? 20 : it.base.startsWith(q[0]) ? 2 : 0);
+    this.palette = new Palette(items, { title: 'OPEN FILE', note: partial ? '+ (stopped early)' : ' files', boost });
+  }
+
+  explorerBase() {
+    const n = this.explorer.selected;
+    return n.dir ? n.path : path.dirname(n.path);
+  }
+
+  explorerAdd() {
+    const base = this.explorerBase();
+    const where = this.rel(base);
+    this.askText({
+      label: `new in ${where === '.' ? './' : where + '/'}`,
+      hint: 'name, or name/ for a folder',
+      onSubmit: (v) => {
+        const name = v.trim();
+        if (!name) return;
+        const folder = /[\\/]$/.test(name);
+        const target = path.resolve(base, name);
+        try {
+          if (folder) fs.mkdirSync(target, { recursive: true });
+          else {
+            fs.mkdirSync(path.dirname(target), { recursive: true });
+            fs.writeFileSync(target, '', { flag: 'wx' });
+          }
+        } catch (e) {
+          return this.flash(`! ${e.code === 'EEXIST' ? `${name} already exists` : e.message}`);
+        }
+        forgetFiles();
+        this.explorer.refresh();
+        this.explorer.reveal(target);
+        if (folder) this.flash(`created folder ${this.rel(target)}`);
+        else this.openFile(target);
+      },
+    });
+  }
+
+  explorerRename() {
+    const n = this.explorer.selected;
+    if (n === this.explorer.root) return this.flash('! the workspace folder itself cannot be renamed here');
+    this.askText({
+      label: 'rename to',
+      value: n.name,
+      onSubmit: (v) => {
+        const name = v.trim();
+        if (!name || name === n.name) return;
+        const target = path.resolve(path.dirname(n.path), name);
+        const sameFile = target.toLowerCase() === n.path.toLowerCase();
+        if (fs.existsSync(target) && !sameFile) return this.flash(`! ${name} already exists`);
+        try {
+          fs.renameSync(n.path, target);
+        } catch (e) {
+          return this.flash(`! ${e.message}`);
+        }
+        for (const d of this.wins) {
+          if (d?.file && (d.file === n.path || d.file.startsWith(n.path + path.sep))) d.setFile(target + d.file.slice(n.path.length));
+        }
+        forgetFiles();
+        this.explorer.refresh();
+        this.explorer.reveal(target);
+        this.flash(`renamed to ${this.rel(target)}`);
+      },
+    });
+  }
+
+  explorerDelete() {
+    const n = this.explorer.selected;
+    if (n === this.explorer.root) return this.flash('! the workspace folder itself cannot be deleted here');
+    const what = this.rel(n.path) + (n.dir ? '/ and everything in it' : '');
+    this.ask(`Delete ${what}? It does not go to a trash.   y delete   n keep`, (k) => {
+      if (k.name !== 'y') return k.name === 'n' || k.name === 'escape';
+      try {
+        fs.rmSync(n.path, { recursive: true });
+      } catch (e) {
+        this.flash(`! ${e.message}`);
+        return true;
+      }
+      this.wins.forEach((d, i) => {
+        if (d?.file && !d.dirty && (d.file === n.path || d.file.startsWith(n.path + path.sep))) this.wins[i] = null;
+      });
+      forgetFiles();
+      this.explorer.refresh();
+      this.flash(`deleted ${this.rel(n.path)}`);
+      return true;
+    });
+  }
+
+  findBar() {
+    const d = this.curDoc();
+    if (!d) return;
+    const origin = { cy: d.cy, cx: d.cx, anchor: d.anchor };
+    const update = (q) => {
+      d.search = q;
+      if (!q) return;
+      d.anchor = null;
+      d.cy = origin.cy;
+      d.setX(origin.cx);
+      d.find(q, 1, true);
+    };
+    const preset = d.selRange() && !d.selText().includes('\n') ? d.selText() : this.lastSearch;
+    this.askText({
+      label: 'find',
+      value: preset,
+      hint: 'Enter/Down next  Up prev  Esc close',
+      info: () => (d.search ? `${d.countMatches(d.search)} matches` : ''),
+      onChange: update,
+      onKey: (k) => {
+        const q = this.textIn.line.value;
+        if ((k.name === 'enter' || k.name === 'down' || k.name === 'f3') && !k.shift) {
+          if (q && !d.find(q, 1)) this.flash(`! no match for "${q}"`);
+          this.lastSearch = q;
+          return true;
+        }
+        if (k.name === 'up' || (k.name === 'f3' && k.shift)) {
+          if (q && !d.find(q, -1)) this.flash(`! no match for "${q}"`);
+          this.lastSearch = q;
+          return true;
+        }
+        return false;
+      },
+      onCancel: () => {
+        this.lastSearch = d.search || this.lastSearch;
+        d.search = '';
+      },
+    });
+    if (preset) update(preset);
+  }
+
+  gotoLineBar() {
+    const d = this.curDoc();
+    if (!d) return;
+    this.askText({
+      label: 'go to line',
+      hint: `1-${d.lines.length}, or line:col`,
+      onSubmit: (v) => {
+        const m = v.trim().match(/^(\d+)(?:[:,](\d+))?$/);
+        if (!m) return this.flash('! type a line number, like 42 or 42:7');
+        d.gotoLine(Number(m[1]), m[2] ? Number(m[2]) : 1);
+      },
+    });
+  }
+
+  resizePanel(delta) {
+    this.panel = true;
+    this.panelMax = false;
+    this.panelRatio = clamp(this.panelRatio + delta, 0.15, 0.85);
+    this.flash(`terminal panel ${Math.round(this.panelRatio * 100)}% of the height`);
+  }
+
   save() {
     const d = this.curDoc();
     if (!d) return this.flash('no window to save');
@@ -541,10 +771,18 @@ export class App {
       { label: 'Window: Close window', keys: `${P}W x`, run: () => this.closeWindow() },
       { label: 'Window: Next window', keys: `${P}W >`, run: () => this.cycleWindow(1) },
       { label: 'Window: Previous window', keys: `${P}W <`, run: () => this.cycleWindow(-1) },
+      { label: 'Terminal: Taller panel', keys: `${P}T +`, run: () => this.resizePanel(0.05) },
+      { label: 'Terminal: Shorter panel', keys: `${P}T -`, run: () => this.resizePanel(-0.05) },
+      { label: 'File: Open file by name', keys: `${P}O`, run: () => this.quickOpen() },
       { label: 'File: Save', keys: 'Ctrl+S', run: () => this.save() },
+      { label: 'File: New file', keys: 'a (explorer)', run: () => this.explorerAdd() },
+      { label: 'File: Rename', keys: 'r (explorer)', run: () => this.explorerRename() },
+      { label: 'File: Delete', keys: 'd (explorer)', run: () => this.explorerDelete() },
+      { label: 'Edit: Find', keys: 'Ctrl+F', run: () => this.findBar() },
+      { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
       { label: 'View: Explorer', keys: `${P}E`, run: () => this.toggleExplorer() },
       { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
-      { label: 'Explorer: Refresh', keys: 'r', run: () => this.explorer.refresh() },
+      { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
       { label: 'ASE: Quit', keys: `${P}Q`, run: () => this.askQuit() },
     ];
@@ -564,7 +802,7 @@ export class App {
     const rx = sw;
     const rw = W - sw;
     if (rw < 10) return L;
-    const ph = !this.panel ? 0 : this.panelMax ? h : clamp(Math.round(h * 0.4), 5, h - 5);
+    const ph = !this.panel ? 0 : this.panelMax ? h : clamp(Math.round(h * this.panelRatio), 5, h - 5);
     const eh = h - ph;
     if (eh > 0) L.editor = { x: rx, y, w: rw, h: eh };
     if (ph > 0) L.panel = { x: rx, y: y + eh, w: rw, h: ph };
@@ -628,8 +866,9 @@ export class App {
     if (L.side) this.drawExplorer(L.side);
     if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
     if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
-    this.drawStatus(W, H);
+    const statusCursor = this.drawStatus(W, H);
     if (this.palette) cursor = this.palette.render(scr);
+    else if (this.textIn) cursor = statusCursor;
     else if (this.prompt || this.chord) cursor = null;
     scr.flush(cursor);
   }
@@ -639,9 +878,11 @@ export class App {
     s.fill(0, 0, W, 1, ' ', T.bar);
     let x = s.text(0, 0, ' ASE ', T.brand);
     x += s.text(x, 0, ' Advanced SSH Environment', T.bar);
+    if (Date.now() - this.branch.at > 3000) this.branch = { at: Date.now(), name: gitBranch(this.cwd) };
+    const git = this.branch.name ? `  git:${this.branch.name}` : '';
     const room = W - x - 3;
     if (room > 8) {
-      const r = truncate(this.who, room) + ' ';
+      const r = truncate(this.who + git, room) + ' ';
       s.text(W - strWidth(r), 0, r, T.barDim);
     }
   }
@@ -694,7 +935,8 @@ export class App {
     const rows = [
       ['Ctrl+Shift+T', '1-9', 'terminals', 'n new  x close  m max  h hide'],
       ['Ctrl+Shift+W', '1-9', 'windows', 'x close  < > cycle'],
-      ['Ctrl+Shift+E', '', 'explorer', 'arrows move, Enter opens'],
+      ['Ctrl+Shift+E', '', 'explorer', 'a new  r rename  d delete'],
+      ['Ctrl+Shift+O', '', 'open file', 'fuzzy search by name'],
       ['Ctrl+Shift+P', '', 'commands', 'type to filter'],
       ['Ctrl+Shift+Q', '', 'quit', ''],
     ];
@@ -778,6 +1020,16 @@ export class App {
     const s = this.scr;
     const y = H - 1;
     s.fill(0, y, W, 1, ' ', T.bar);
+    if (this.textIn) {
+      const ti = this.textIn;
+      let x = s.text(0, y, ` ${ti.label} `, T.chord) + 1;
+      const extra = [ti.info?.(), ti.hint].filter(Boolean).join('   ');
+      const ew = extra && W - x > 50 ? Math.min(strWidth(extra) + 2, W - x - 30) : 0;
+      if (ew) s.text(W - ew, y, truncate(extra, ew - 1), T.barDim);
+      const fw = W - x - ew - 1;
+      s.fill(x, y, fw, 1, ' ', T.input);
+      return ti.line.render(s, x + 1, y, fw - 2, T.input);
+    }
     if (this.prompt) {
       const x = s.text(0, y, ' ? ', T.chord);
       s.text(x + 1, y, truncate(this.prompt.text, W - x - 2), T.flash);
@@ -799,17 +1051,18 @@ export class App {
     const short = `${P}${K('T')}${K('W')}${K('E')}${K('P')}${K('Q')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
-    if (W - x > this.hintWidth(long) + kbd.length + 30) {
+    const note = this.note && this.note.until > Date.now() ? this.note : null;
+    const text = note ? note.text : this.context();
+    const need = strWidth(text) + 2;
+    if (W - x > this.hintWidth(long) + kbd.length + Math.max(30, need)) {
       rw = kbd.length + this.hintWidth(long);
       const rx = W - rw;
       s.text(rx, y, kbd, T.barDim);
       this.drawHint(rx + kbd.length, y, rw - kbd.length, long);
-    } else if (W - x > this.hintWidth(short) + 24) {
+    } else if (W - x > this.hintWidth(short) + Math.min(need, 40)) {
       rw = this.hintWidth(short);
       this.drawHint(W - rw, y, rw, short);
     }
-    const note = this.note && this.note.until > Date.now() ? this.note : null;
-    const text = note ? note.text : this.context();
     s.text(x, y, truncate(text, Math.max(0, W - x - rw - 1)), note ? (note.error ? T.error : T.flash) : T.bar);
   }
 }

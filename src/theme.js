@@ -43,6 +43,19 @@ export const T = {
   key: s(fg(214), '1'),
   text: s(fg(250)),
 
+  selText: or(s(bg(24), fg(231)), '7'),
+  match: or(s(bg(58), fg(230)), '4'),
+  input: s(bg(238), fg(231)),
+
+  hlKeyword: s(fg(170)),
+  hlString: s(fg(180)),
+  hlComment: s(fg(244), '3'),
+  hlNumber: s(fg(151)),
+  hlConst: s(fg(75)),
+  hlFunc: s(fg(222)),
+  hlTag: s(fg(75)),
+  hlHeading: s(fg(75), '1'),
+
   overlay: s(bg(235), fg(252)),
   overlayDim: s(bg(235), fg(243)),
   overlayBorder: s(bg(235), fg(45), '1'),

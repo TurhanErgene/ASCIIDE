@@ -17,10 +17,13 @@ function isDir(p) {
   }
 }
 
+const HIDDEN = new Set(['.git', '.hg', '.svn', '.DS_Store']);
+
 function load(n) {
   try {
     const entries = fs.readdirSync(n.path, { withFileTypes: true });
     n.children = entries
+      .filter((e) => !HIDDEN.has(e.name))
       .map((e) => {
         const p = path.join(n.path, e.name);
         return node(p, e.isDirectory() || (e.isSymbolicLink() && isDir(p)), n.depth + 1, n);
@@ -83,10 +86,35 @@ export class Explorer {
     if (i >= 0) this.sel = i;
   }
 
-  // Returns { open: path } when a file should be opened.
+  // Expand the folders leading to p and select it.
+  reveal(p) {
+    const rel = path.relative(this.root.path, p);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) return;
+    let n = this.root;
+    for (const part of rel.split(/[\\/]/).filter(Boolean)) {
+      if (!n.children) load(n);
+      n.expanded = true;
+      const c = n.children.find((x) => x.name === part);
+      if (!c) break;
+      n = c;
+    }
+    this.rebuild();
+    const i = this.rows.indexOf(n);
+    if (i >= 0) this.sel = i;
+  }
+
+  // Returns { open: path } or { action: 'add' | 'rename' | 'delete' | 'copyPath' }.
   handleKey(k) {
     if (k.ctrl || k.alt) return null;
     const n = this.selected;
+    if (k.name === 'a') return { action: 'add' };
+    if ((k.name === 'r' && !k.shift) || k.name === 'f2') return { action: 'rename' };
+    if (k.name === 'd' || k.name === 'delete') return { action: 'delete' };
+    if (k.name === 'y') return { action: 'copyPath' };
+    if (k.name === 'r' && k.shift) {
+      this.refresh();
+      return null;
+    }
     const move = (d) => {
       this.sel = Math.max(0, Math.min(this.rows.length - 1, this.sel + d));
     };
@@ -110,7 +138,6 @@ export class Explorer {
         if (!n.dir) return { open: n.path };
         if (n !== this.root) this.toggle(n);
         break;
-      case 'r': this.refresh(); break;
     }
     return null;
   }
@@ -128,7 +155,7 @@ export class Explorer {
       const rowStyle = isSel ? (focused ? T.sel : T.selDim) : '';
       if (isSel) scr.fill(r.x, y, r.w, 1, ' ', rowStyle);
       const marker = n.dir ? (n.expanded ? 'v ' : '> ') : '  ';
-      const label = ' '.repeat(Math.max(0, n.depth - 0) * 2) + marker + n.name + (n.dir ? '/' : '');
+      const label = ' '.repeat(n.depth * 2) + marker + n.name + (n.dir ? '/' : '');
       const st = isSel ? rowStyle : n.dir ? T.dir : T.file;
       const used = scr.text(r.x, y, truncate(label, r.w), st);
       if (n.error && used + 2 < r.w) scr.text(r.x + used + 1, y, truncate(`!${n.error}`, r.w - used - 1), isSel ? rowStyle : T.dim);

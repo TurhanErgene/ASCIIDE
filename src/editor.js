@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { T } from './theme.js';
 import { charWidth } from './width.js';
+import { detectLang, tokenize } from './highlight.js';
 
-// A plain-text editing window: cursor, scrolling, auto-indent, undo/redo.
+// A plain-text editing window: cursor, selection, scrolling, auto-indent,
+// undo/redo, search and syntax colours.
 
 const TAB = 4;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -11,6 +13,8 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const isWord = (c) => /[\p{L}\p{N}_]/u.test(c);
 const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
 const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
+const before = (a, b) => a.cy < b.cy || (a.cy === b.cy && a.cx < b.cx);
+const MOVES = new Set(['up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown']);
 
 function cpWidth(cp, v) {
   if (cp === 9) return TAB - (v % TAB);
@@ -42,6 +46,13 @@ export function idxAtVis(line, target) {
   return i;
 }
 
+// Smart case: a query with capitals matches case-sensitively.
+function matcher(q) {
+  const cs = /[A-Z]/.test(q);
+  const qq = cs ? q : q.toLowerCase();
+  return { qq, norm: (s) => (cs ? s : s.toLowerCase()) };
+}
+
 export class Doc {
   constructor({ file = null, title = null, text = '', readOnly = false } = {}) {
     this.file = file;
@@ -54,6 +65,7 @@ export class Doc {
     this.cy = 0;
     this.cx = 0;
     this.want = 0; // remembered column for up/down
+    this.anchor = null; // other end of the selection
     this.top = 0;
     this.left = 0;
     this.undoStack = [];
@@ -61,6 +73,10 @@ export class Doc {
     this.lastKind = '';
     this.lastAt = 0;
     this.blocked = false;
+    this.search = ''; // highlighted while the find bar is open
+    this.lang = readOnly ? null : detectLang(file);
+    this.hlStates = [false];
+    this.hlFrom = Infinity;
   }
 
   static load(file) {
@@ -69,6 +85,13 @@ export class Doc {
     const buf = fs.readFileSync(file);
     if (buf.subarray(0, 8000).includes(0)) return new Doc({ file, text: `[binary file, ${st.size} bytes]`, readOnly: true });
     return new Doc({ file, text: buf.toString('utf8') });
+  }
+
+  setFile(file) {
+    this.file = file;
+    this.title = path.basename(file);
+    this.lang = this.readOnly ? null : detectLang(file);
+    this.hlStates = [false];
   }
 
   save() {
@@ -88,6 +111,68 @@ export class Doc {
     this.want = visCol(this.line(), x);
   }
 
+  // ------------------------------------------------------------ selection
+
+  selRange() {
+    if (!this.anchor || (this.anchor.cy === this.cy && this.anchor.cx === this.cx)) return null;
+    const cur = { cy: this.cy, cx: this.cx };
+    return before(this.anchor, cur) ? { a: this.anchor, b: cur } : { a: cur, b: this.anchor };
+  }
+
+  selText() {
+    const r = this.selRange();
+    if (!r) return '';
+    if (r.a.cy === r.b.cy) return this.lines[r.a.cy].slice(r.a.cx, r.b.cx);
+    const out = [this.lines[r.a.cy].slice(r.a.cx), ...this.lines.slice(r.a.cy + 1, r.b.cy), this.lines[r.b.cy].slice(0, r.b.cx)];
+    return out.join('\n');
+  }
+
+  // Remove the selected text (caller has recorded the undo point).
+  dropSel() {
+    const r = this.selRange();
+    this.anchor = null;
+    if (!r) return false;
+    const head = this.lines[r.a.cy].slice(0, r.a.cx);
+    const tail = this.lines[r.b.cy].slice(r.b.cx);
+    this.lines.splice(r.a.cy, r.b.cy - r.a.cy + 1, head + tail);
+    this.cy = r.a.cy;
+    this.setX(r.a.cx);
+    return true;
+  }
+
+  selectAll() {
+    this.anchor = { cy: 0, cx: 0 };
+    this.cy = this.lines.length - 1;
+    this.setX(this.line().length);
+  }
+
+  // Text for Ctrl+C: the selection, or the whole line when nothing is selected.
+  copyText() {
+    const r = this.selRange();
+    return r ? { text: this.selText(), line: false } : { text: this.line() + '\n', line: true };
+  }
+
+  cut() {
+    const c = this.copyText();
+    if (!this.edit('cut')) return null;
+    if (c.line) {
+      if (this.lines.length === 1) this.lines[0] = '';
+      else this.lines.splice(this.cy, 1);
+      this.cy = Math.min(this.cy, this.lines.length - 1);
+      this.setX(0);
+    } else this.dropSel();
+    return c;
+  }
+
+  pasteClip(clip) {
+    if (clip.line && !this.selRange()) {
+      this.setX(0);
+      this.insertText(clip.text);
+    } else this.insertText(clip.text);
+  }
+
+  // ------------------------------------------------------------ editing
+
   // Record an undo point before a change. Typing bursts are grouped.
   edit(kind) {
     if (this.readOnly) {
@@ -103,6 +188,7 @@ export class Doc {
     this.lastKind = kind;
     this.lastAt = now;
     this.dirty = true;
+    this.hlFrom = Math.min(this.hlFrom, Math.max(0, Math.min(this.cy, this.anchor?.cy ?? this.cy) - 1));
     return true;
   }
 
@@ -111,32 +197,36 @@ export class Doc {
     if (!s) return false;
     to.push({ lines: this.lines.slice(), cy: this.cy, cx: this.cx });
     this.lines = s.lines;
+    this.anchor = null;
     this.cy = clamp(s.cy, 0, this.lines.length - 1);
     this.setX(clamp(s.cx, 0, this.line().length));
     this.lastKind = '';
     this.dirty = true;
+    this.hlFrom = 0;
     return true;
   }
 
   insertText(text) {
     const parts = text.replace(/\r\n?/g, '\n').split('\n');
     if (!this.edit(parts.length > 1 ? 'paste' : 'type')) return;
+    this.dropSel();
     const l = this.line();
-    const before = l.slice(0, this.cx);
-    const after = l.slice(this.cx);
+    const head = l.slice(0, this.cx);
+    const tail = l.slice(this.cx);
     if (parts.length === 1) {
-      this.lines[this.cy] = before + parts[0] + after;
+      this.lines[this.cy] = head + parts[0] + tail;
       this.setX(this.cx + parts[0].length);
       return;
     }
     const last = parts[parts.length - 1];
-    this.lines.splice(this.cy, 1, before + parts[0], ...parts.slice(1, -1), last + after);
+    this.lines.splice(this.cy, 1, head + parts[0], ...parts.slice(1, -1), last + tail);
     this.cy += parts.length - 1;
     this.setX(last.length);
   }
 
   newline() {
     if (!this.edit('newline')) return;
+    this.dropSel();
     const l = this.line();
     const indent = l.match(/^[ \t]*/)[0].slice(0, this.cx);
     this.lines.splice(this.cy, 1, l.slice(0, this.cx), indent + l.slice(this.cx));
@@ -145,6 +235,10 @@ export class Doc {
   }
 
   backspace() {
+    if (this.selRange()) {
+      if (this.edit('delete')) this.dropSel();
+      return;
+    }
     if (this.cx === 0 && this.cy === 0) return;
     if (!this.edit('delete')) return;
     const l = this.line();
@@ -162,6 +256,10 @@ export class Doc {
   }
 
   del() {
+    if (this.selRange()) {
+      if (this.edit('delete')) this.dropSel();
+      return;
+    }
     const l = this.line();
     if (this.cx >= l.length && this.cy >= this.lines.length - 1) return;
     if (!this.edit('delete')) return;
@@ -174,6 +272,30 @@ export class Doc {
   }
 
   indent(out) {
+    const r = this.selRange();
+    if (r && r.a.cy !== r.b.cy) {
+      // indent / outdent every selected line
+      if (!this.edit('indent')) return;
+      const last = r.b.cx === 0 ? r.b.cy - 1 : r.b.cy;
+      const unit = this.useTabs ? '\t' : ' '.repeat(TAB);
+      for (let y = r.a.cy; y <= last; y++) {
+        const l = this.lines[y];
+        let d;
+        if (out) {
+          const m = l.match(/^(\t| {1,4})/);
+          if (!m) continue;
+          this.lines[y] = l.slice(m[0].length);
+          d = -m[0].length;
+        } else {
+          if (!l) continue;
+          this.lines[y] = unit + l;
+          d = unit.length;
+        }
+        if (this.anchor.cy === y) this.anchor.cx = Math.max(0, this.anchor.cx + d);
+        if (this.cy === y) this.cx = Math.max(0, this.cx + d);
+      }
+      return;
+    }
     if (out) {
       const m = this.line().match(/^(\t| {1,4})/);
       if (!m || !this.edit('indent')) return;
@@ -185,6 +307,8 @@ export class Doc {
     const v = visCol(this.line(), this.cx);
     this.insertText(' '.repeat(TAB - (v % TAB)));
   }
+
+  // ------------------------------------------------------------ movement
 
   moveV(n) {
     this.cy = clamp(this.cy + n, 0, this.lines.length - 1);
@@ -237,10 +361,60 @@ export class Doc {
     this.setX(this.cx === ind ? 0 : ind);
   }
 
+  gotoLine(line, col = 1) {
+    this.anchor = null;
+    this.cy = clamp(line - 1, 0, this.lines.length - 1);
+    this.setX(clamp(col - 1, 0, this.line().length));
+    this.centerNext = true;
+  }
+
+  // Select the next (dir 1) or previous (dir -1) match of q. `stay` keeps the
+  // current match if it still matches (used while typing in the find bar).
+  find(q, dir = 1, stay = false) {
+    if (!q) return false;
+    const { qq, norm } = matcher(q);
+    const r = this.selRange();
+    const cur = { cy: this.cy, cx: this.cx };
+    const from = r ? (stay || dir < 0 ? r.a : r.b) : cur;
+    const n = this.lines.length;
+    for (let k = 0; k <= n; k++) {
+      const row = dir > 0 ? (from.cy + k) % n : (((from.cy - k) % n) + n) % n;
+      const line = norm(this.lines[row]);
+      let idx;
+      if (dir > 0) idx = line.indexOf(qq, k === 0 ? from.cx : 0);
+      else if (k === 0) idx = from.cx > 0 ? line.lastIndexOf(qq, from.cx - 1) : -1;
+      else idx = line.lastIndexOf(qq);
+      if (idx >= 0) {
+        this.anchor = { cy: row, cx: idx };
+        this.cy = row;
+        this.setX(idx + q.length);
+        this.centerNext = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  countMatches(q) {
+    if (!q) return 0;
+    const { qq, norm } = matcher(q);
+    let c = 0;
+    for (const l of this.lines) {
+      const s = norm(l);
+      for (let i = s.indexOf(qq); i >= 0; i = s.indexOf(qq, i + qq.length)) c++;
+    }
+    return c;
+  }
+
   // Returns a message for the status bar, or null.
   handleKey(k, pageH) {
     this.blocked = false;
     let msg = null;
+    const movement = MOVES.has(k.name) && !k.alt;
+    if (movement) {
+      if (k.shift) this.anchor ??= { cy: this.cy, cx: this.cx };
+      else this.anchor = null;
+    }
     if (k.name === 'paste') this.insertText(k.text);
     else if (k.ctrl && !k.alt) {
       switch (k.name) {
@@ -254,6 +428,7 @@ export class Doc {
           break;
         case 'z': if (!this.swap(this.undoStack, this.redoStack)) msg = 'nothing to undo'; break;
         case 'y': if (!this.swap(this.redoStack, this.undoStack)) msg = 'nothing to redo'; break;
+        case 'a': this.selectAll(); break;
         case 'left': this.wordLeft(); break;
         case 'right': this.wordRight(); break;
         case 'home': this.cy = 0; this.setX(0); break;
@@ -265,8 +440,14 @@ export class Doc {
       switch (k.name) {
         case 'up': this.moveV(-1); break;
         case 'down': this.moveV(1); break;
-        case 'left': this.left(); break;
-        case 'right': this.right(); break;
+        case 'left':
+          if (this.selRange() && !k.shift) this.collapse(true);
+          else this.left();
+          break;
+        case 'right':
+          if (this.selRange() && !k.shift) this.collapse(false);
+          else this.right();
+          break;
         case 'home': this.home(); break;
         case 'end': this.setX(this.line().length); break;
         case 'pageup': this.top = Math.max(0, this.top - (pageH - 1)); this.moveV(-(pageH - 1)); break;
@@ -275,6 +456,7 @@ export class Doc {
         case 'backspace': this.backspace(); break;
         case 'delete': this.del(); break;
         case 'tab': this.indent(k.shift); break;
+        case 'escape': this.anchor = null; break;
         default: if (k.ch) this.insertText(k.ch);
       }
     }
@@ -282,16 +464,41 @@ export class Doc {
     return msg;
   }
 
+  // Plain Left/Right with a selection jump to its start / end.
+  collapse(toStart) {
+    const r = this.selRange();
+    this.anchor = null;
+    const p = toStart ? r.a : r.b;
+    this.cy = p.cy;
+    this.setX(p.cx);
+  }
+
+  // ------------------------------------------------------------ drawing
+
+  lineStyles(ln) {
+    if (!this.lang) return null;
+    if (this.hlStates.length > this.hlFrom + 1) this.hlStates.length = this.hlFrom + 1;
+    this.hlFrom = Infinity;
+    while (this.hlStates.length <= ln) {
+      const i = this.hlStates.length - 1;
+      this.hlStates.push(tokenize(this.lines[i], this.lang, this.hlStates[i]).state);
+    }
+    return tokenize(this.lines[ln], this.lang, this.hlStates[ln]).st;
+  }
+
   // Draw into rect r; returns the screen cursor position when focused.
   render(scr, r, focused) {
     const digits = String(this.lines.length).length;
     const gw = digits + 4; // " 12 | "
     const tw = Math.max(1, r.w - gw);
+    if (this.centerNext && (this.cy < this.top || this.cy >= this.top + r.h)) this.top = Math.max(0, this.cy - Math.floor(r.h / 2));
+    this.centerNext = false;
     if (this.cy < this.top) this.top = this.cy;
     if (this.cy >= this.top + r.h) this.top = this.cy - r.h + 1;
     const vc = visCol(this.line(), this.cx);
     if (vc < this.left) this.left = vc;
     if (vc >= this.left + tw) this.left = vc - tw + 1;
+    const sel = this.selRange();
     for (let i = 0; i < r.h; i++) {
       const ln = this.top + i;
       const y = r.y + i;
@@ -300,37 +507,56 @@ export class Doc {
         continue;
       }
       scr.text(r.x, y, String(ln + 1).padStart(digits + 1) + ' | ', ln === this.cy ? T.gutterCur : T.gutter);
-      this.drawLine(scr, r.x + gw, y, this.lines[ln], tw);
+      this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
     return focused ? { x: r.x + gw + vc - this.left, y: r.y + this.cy - this.top } : null;
   }
 
-  drawLine(scr, x, y, line, tw) {
+  drawLine(scr, x, y, ln, tw, sel) {
+    const line = this.lines[ln];
+    const styles = this.lineStyles(ln);
+    // selection and search matches, as [start, end) index ranges
+    let s0 = -1;
+    let s1 = -1;
+    if (sel && ln >= sel.a.cy && ln <= sel.b.cy) {
+      s0 = ln === sel.a.cy ? sel.a.cx : 0;
+      s1 = ln === sel.b.cy ? sel.b.cx : line.length + 1;
+    }
+    const hits = [];
+    if (this.search) {
+      const { qq, norm } = matcher(this.search);
+      const s = norm(line);
+      for (let i = s.indexOf(qq); i >= 0; i = s.indexOf(qq, i + qq.length)) hits.push(i);
+    }
+    const inHit = (i) => hits.some((h) => i >= h && i < h + this.search.length);
     const L = this.left;
     let v = 0;
     for (let i = 0; i < line.length; ) {
       const cp = line.codePointAt(i);
       const ch = String.fromCodePoint(cp);
-      i += ch.length;
       const w = cpWidth(cp, v);
       if (v >= L + tw) break;
+      const st = i >= s0 && i < s1 ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
       if (cp === 9) {
-        v += w;
-        continue;
-      }
-      if (w > 0 && v >= L && v + w <= L + tw) {
+        if (st === T.selText) for (let q = 0; q < w; q++) if (v + q >= L && v + q < L + tw) scr.set(x + v + q - L, y, ' ', st);
+      } else if (w > 0 && v >= L && v + w <= L + tw) {
         if (cp < 0x20 || cp === 0x7f) scr.set(x + v - L, y, '?', T.dim);
         else {
-          scr.set(x + v - L, y, ch, '');
-          if (w === 2) scr.set(x + v - L + 1, y, '', '');
+          scr.set(x + v - L, y, ch, st);
+          if (w === 2) scr.set(x + v - L + 1, y, '', st);
         }
       }
       v += w;
+      i += ch.length;
     }
+    // show that the line break is selected
+    if (s1 > line.length && v >= L && v < L + tw) scr.set(x + v - L, y, ' ', T.selText);
   }
 
   status() {
     const col = visCol(this.line(), this.cx) + 1;
-    return `Ln ${this.cy + 1}, Col ${col}  ${this.eol === '\r\n' ? 'CRLF' : 'LF'}  ${this.useTabs ? 'Tabs' : 'Spaces:4'}${this.readOnly ? '  [read-only]' : ''}`;
+    const r = this.selRange();
+    const sel = r ? `  (${this.selText().length} selected)` : '';
+    return `Ln ${this.cy + 1}, Col ${col}${sel}  ${this.eol === '\r\n' ? 'CRLF' : 'LF'}  ${this.useTabs ? 'Tabs' : 'Spaces:4'}${this.readOnly ? '  [read-only]' : ''}`;
   }
 }

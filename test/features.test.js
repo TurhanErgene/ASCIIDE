@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LineInput } from '../src/lineinput.js';
+import { fuzzyScore } from '../src/palette.js';
+import { tokenize, detectLang } from '../src/highlight.js';
+import { T } from '../src/theme.js';
+import { Doc } from '../src/editor.js';
+
+const k = (name, extra = {}) => ({ name, ctrl: false, alt: false, shift: false, ...extra });
+
+test('line input edits, moves and submits', () => {
+  const li = new LineInput('helo');
+  li.handleKey(k('left'));
+  assert.equal(li.handleKey(k('l', { ch: 'l' })), 'change');
+  assert.equal(li.value, 'hello');
+  assert.equal(li.handleKey(k('u', { ctrl: true })), 'change');
+  assert.equal(li.value, '');
+  assert.equal(li.handleKey(k('enter')), 'submit');
+  assert.equal(li.handleKey(k('escape')), 'cancel');
+});
+
+test('fuzzy score prefers tight, word-start matches', () => {
+  assert.equal(fuzzyScore('src/editor.js', 'xyz'), -1);
+  assert.ok(fuzzyScore('src/editor.js', 'edit') > fuzzyScore('test/editor.test.js', 'edit'));
+  assert.ok(fuzzyScore('src/app.js', 'app') > fuzzyScore('src/palette.js', 'app'));
+});
+
+test('highlighter colours JS keywords, strings, numbers, comments', () => {
+  const js = detectLang('x.js');
+  const line = 'const s = "hi"; // note';
+  const { st } = tokenize(line, js, false);
+  assert.equal(st[0], T.hlKeyword);
+  assert.equal(st[line.indexOf('"')], T.hlString);
+  assert.equal(st[line.indexOf('//')], T.hlComment);
+  assert.equal(tokenize('x = 42', js, false).st[4], T.hlNumber);
+});
+
+test('block comments carry over to the next line', () => {
+  const js = detectLang('x.ts');
+  const a = tokenize('let a = 1; /* start', js, false);
+  assert.equal(a.state, true);
+  const b = tokenize('still comment */ let b', js, a.state);
+  assert.equal(b.st[0], T.hlComment);
+  assert.equal(b.st[b.st.length - 5], T.hlKeyword);
+  assert.equal(b.state, false);
+});
+
+test('python, shell and markdown are recognised', () => {
+  assert.equal(tokenize('def f(): # hi', detectLang('a.py'), false).st[0], T.hlKeyword);
+  assert.equal(tokenize('echo $HOME # c', detectLang('run.sh'), false).st[11], T.hlComment);
+  assert.equal(tokenize('# Title', detectLang('README.md'), false).st[0], T.hlHeading);
+  assert.equal(detectLang('notes.unknownext'), null);
+});
+
+test('shift+arrows select, typing replaces the selection', () => {
+  const d = new Doc({ text: 'hello world' });
+  for (let i = 0; i < 5; i++) d.handleKey(k('right', { shift: true }), 20);
+  assert.equal(d.selText(), 'hello');
+  d.handleKey(k('H', { ch: 'H' }), 20);
+  assert.equal(d.lines[0], 'H world');
+  assert.equal(d.selRange(), null);
+});
+
+test('multi-line selection indents and outdents together', () => {
+  const d = new Doc({ text: 'a\nb\nc' });
+  d.handleKey(k('down', { shift: true }), 20);
+  d.handleKey(k('down', { shift: true }), 20);
+  d.handleKey(k('tab'), 20);
+  assert.deepEqual(d.lines, ['    a', '    b', 'c']);
+  d.handleKey(k('tab', { shift: true }), 20);
+  assert.deepEqual(d.lines, ['a', 'b', 'c']);
+});
+
+test('cut a whole line without a selection, paste it back above', () => {
+  const d = new Doc({ text: 'one\ntwo\nthree' });
+  d.handleKey(k('down'), 20);
+  const c = d.cut();
+  assert.deepEqual(d.lines, ['one', 'three']);
+  d.handleKey(k('down'), 20);
+  d.pasteClip(c);
+  assert.deepEqual(d.lines, ['one', 'two', 'three']);
+});
+
+test('find wraps around and goes backwards', () => {
+  const d = new Doc({ text: 'foo\nbar foo\nbaz' });
+  d.gotoLine(3);
+  assert.ok(d.find('foo', 1));
+  assert.deepEqual([d.anchor.cy, d.anchor.cx], [0, 0]);
+  assert.ok(d.find('foo', 1));
+  assert.deepEqual([d.anchor.cy, d.anchor.cx], [1, 4]);
+  assert.ok(d.find('foo', -1));
+  assert.deepEqual([d.anchor.cy, d.anchor.cx], [0, 0]);
+  assert.equal(d.countMatches('FOO'), 0, 'capitals make it case-sensitive');
+  assert.equal(d.countMatches('foo'), 2);
+});
+
+test('multi-line template strings and docstrings stay strings', () => {
+  const js = detectLang('a.js');
+  const a = tokenize('const k = `break case', js, false);
+  assert.equal(a.state, '`');
+  const b = tokenize('  return if` + x', js, a.state);
+  assert.equal(b.st[2], T.hlString, 'keyword inside template is a string');
+  assert.equal(b.state, false);
+  const py = detectLang('a.py');
+  const c = tokenize('    """Docstring with def', py, false);
+  assert.equal(c.state, '"""');
+  const d = tokenize('    and if """ return', py, c.state);
+  assert.equal(d.st[4], T.hlString);
+  assert.equal(d.st[d.st.length - 1], T.hlKeyword);
+});

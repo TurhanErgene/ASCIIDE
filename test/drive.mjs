@@ -2,6 +2,7 @@
 // prints what the screen looks like. Usage:
 //   node test/drive.mjs [scenario] [cols] [rows]
 // Scenarios live at the bottom of this file.
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pty from '@lydell/node-pty';
@@ -45,6 +46,30 @@ function screen() {
 function snap(label) {
   console.log(`\n===== ${label} ${'='.repeat(Math.max(0, cols - label.length - 7))}`);
   for (const l of screen()) console.log(l);
+}
+
+// Write the screen with colours to JSON, for tools/shot.py to turn into a PNG.
+function dump(file) {
+  const b = term.buffer.active;
+  const cell = b.getNullCell();
+  const col = (rgb, pal) => (rgb ? ['rgb', null] : pal ? ['p', null] : ['d', 0]);
+  const cells = [];
+  for (let y = 0; y < rows; y++) {
+    const line = b.getLine(b.viewportY + y);
+    const row = [];
+    for (let x = 0; x < cols; x++) {
+      line.getCell(x, cell);
+      const fg = col(cell.isFgRGB(), cell.isFgPalette());
+      if (fg[0] !== 'd') fg[1] = cell.getFgColor();
+      const bg = col(cell.isBgRGB(), cell.isBgPalette());
+      if (bg[0] !== 'd') bg[1] = cell.getBgColor();
+      const flags = (cell.isBold() ? 'b' : '') + (cell.isInverse() ? 'i' : '') + (cell.isDim() ? 'd' : '');
+      row.push([cell.getWidth() === 0 ? '' : cell.getChars() || ' ', fg, bg, flags]);
+    }
+    cells.push(row);
+  }
+  const cursor = term._core?.coreService?.isCursorHidden ? null : { x: b.cursorX, y: b.cursorY };
+  fs.writeFileSync(file, JSON.stringify({ cols, cells, cursor }));
 }
 
 const results = [];
@@ -163,6 +188,30 @@ const scenarios = {
     await send(keys.altQ, 300);
     await send(keys.altQ, 1500);
     expect('Alt+Q twice quits', () => exited && exited.exitCode === 0);
+  },
+
+  async shots() {
+    // Screens for the README / progress updates. Writes JSON dumps to $SHOT_DIR.
+    const dir = process.env.SHOT_DIR || '.';
+    const shot = (name) => dump(path.join(dir, `${name}.json`));
+    await sleep(4000);
+    await type('git log --oneline -3\r', 2500);
+    shot('1-start');
+    await send('\x1bo', 400);
+    await type('hilight', 500);
+    shot('2-quick-open');
+    await send(keys.enter, 800);
+    await send('\x06', 200);
+    await type('tokenize', 600);
+    shot('3-find-highlight');
+    await send(keys.esc, 200);
+    await send(keys.altE, 300);
+    await send('a', 200);
+    await type('src/new-feature.js', 300);
+    shot('4-explorer-new-file');
+    await send(keys.esc, 200);
+    await send(keys.altQ, 200);
+    await send('y', 1000);
   },
 
   async look() {

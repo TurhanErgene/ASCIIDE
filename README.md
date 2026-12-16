@@ -66,10 +66,12 @@ interchangeable.
 | `T` then `n` / `x` | new terminal / close terminal |
 | `T` then `m` / `h` | maximize the terminal panel / show or hide it |
 | `T` then `<` `>` | previous / next terminal |
+| `T` then `+` `-` | taller / shorter terminal panel |
 | `W` then `1`-`9` | go to editor window N |
 | `W` then `x` | close the window (asks if unsaved) |
 | `W` then `<` `>` | previous / next window |
 | `E` | explorer; press again to go back |
+| `O` | open a file by name (fuzzy search over the workspace) |
 | `P` | command palette (type to filter) |
 | `Q` | quit (`Q` again or `y` confirms) |
 | `Esc` | cancel a pending `T` / `W` |
@@ -78,9 +80,22 @@ While a `T` or `W` is pending, the status bar lists what each key does and
 which slots are open.
 
 - **Explorer:** arrows or `j`/`k`, `Right`/`l` expand or open, `Left`/`h`
-  collapse or go to the parent, `Enter` opens, `r` refreshes.
-- **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Tab` /
-  `Shift+Tab` indent, `Ctrl+Left/Right` by word, `Ctrl+Home/End`, `PgUp/PgDn`.
+  collapse or go to the parent, `Enter` opens. `a` creates a file (end the
+  name with `/` for a folder; `src/new.js` makes `src/` too), `r` or `F2`
+  renames, `d` or `Delete` deletes after asking (no trash), `y` copies the
+  path, `R` refreshes.
+- **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo,
+  `Shift+arrows` select, `Ctrl+A` select all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
+  copy, cut and paste (with nothing selected they act on the whole line),
+  `Ctrl+F` find (`Enter`/`Down` next, `Up` previous, `Esc` closes),
+  `F3` / `Shift+F3` search again, `Ctrl+G` go to line (`42` or `42:7`),
+  `Tab` / `Shift+Tab` indent (whole selection too), `Ctrl+Left/Right` by
+  word, `Ctrl+Home/End`, `PgUp/PgDn`. Syntax colours for JS/TS, Python,
+  C-family, Go, Rust, shell, PowerShell, Ruby, Lua, SQL, JSON, YAML/TOML,
+  CSS, HTML/XML and Markdown.
+- **Clipboard:** copying also sends the text to your own computer's
+  clipboard with OSC 52, so it works over SSH in terminals that allow it
+  (Windows Terminal, iTerm2, kitty, WezTerm...).
 - **Terminal:** every key goes to the shell. `Shift+PgUp/PgDn` scrolls back.
 
 The palette's **Help: Keyboard reference** opens this list as a window.
@@ -129,9 +144,12 @@ Two things get in the way of Ctrl+Shift+T inside a terminal:
 npm test            # parser, editor and chord-logic tests
 npm run e2e         # runs ASE inside a pseudo-terminal and types at it
 node test/drive.mjs look 120 40    # print one screen at a given size
+SHOT_DIR=out node test/drive.mjs shots && python tools/shot.py out/1-start.json out/1-start.png
 ```
 
 Code map: `src/app.js` (layout, focus, chords), `src/input.js` (key parsing
 and re-encoding), `src/screen.js` (diffing cell renderer), `src/terminal.js`
 (shell + xterm.js emulator), `src/explorer.js`, `src/editor.js`,
-`src/palette.js`.
+`src/highlight.js`, `src/palette.js` (palette + quick-open),
+`src/lineinput.js` (status-bar text field), `src/files.js` (file listing,
+git branch). `tools/shot.py` renders screen dumps to PNG (needs Pillow).

@@ -1,17 +1,36 @@
 import { T } from './theme.js';
 import { strWidth, truncate } from './width.js';
 
-// Command palette: type to filter, Up/Down to pick, Enter to run, Esc to close.
+// Overlay picker used for the command palette and quick-open.
+// Type to filter (fuzzy), Up/Down to pick, Enter to run, Esc to close.
 
-function fuzzy(text, q) {
-  let i = 0;
-  for (const c of text) if (i < q.length && c === q[i]) i++;
-  return i === q.length;
+const BOUNDARY = '/\\._- :';
+
+// Fuzzy score: every query char must appear in order. Consecutive matches,
+// matches at word starts and short texts score higher. -1 = no match.
+export function fuzzyScore(text, q) {
+  if (!q) return 0;
+  let ti = 0;
+  let prev = -2;
+  let score = 0;
+  for (const c of q) {
+    const i = text.indexOf(c, ti);
+    if (i < 0) return -1;
+    score += i === prev + 1 ? 6 : 1;
+    if (i === 0 || BOUNDARY.includes(text[i - 1])) score += 4;
+    prev = i;
+    ti = i + 1;
+  }
+  return score - text.length * 0.02;
 }
 
 export class Palette {
-  constructor(commands) {
-    this.all = commands;
+  // items: [{ label, keys?, run, match? }]; match is the text to search (defaults to label)
+  constructor(items, { title = 'COMMANDS', note = '', boost = null } = {}) {
+    this.all = items;
+    this.title = title;
+    this.note = note;
+    this.boost = boost; // optional (item, q) => extra score
     this.q = '';
     this.sel = 0;
     this.filter();
@@ -19,26 +38,44 @@ export class Palette {
 
   filter() {
     const q = this.q.toLowerCase();
-    this.items = this.all.filter((c) => fuzzy(c.label.toLowerCase(), q));
+    if (!q) {
+      this.items = this.all.slice();
+    } else {
+      const scored = [];
+      for (const it of this.all) {
+        const s = fuzzyScore((it.match ?? it.label).toLowerCase(), q);
+        if (s >= 0) scored.push([s + (this.boost ? this.boost(it, q) : 0), it]);
+      }
+      scored.sort((a, b) => b[0] - a[0]);
+      this.items = scored.map((x) => x[1]);
+    }
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
   }
 
-  // Returns { close: true, run?: command } or null to stay open.
+  // Returns { close: true, run?: item } or null to stay open.
   handleKey(k) {
     if (k.name === 'paste') {
       this.q += k.text.split(/\r?\n/)[0];
       this.filter();
       return null;
     }
+    const n = Math.max(1, this.items.length);
     switch (k.name) {
       case 'escape': return { close: true };
       case 'enter': return { close: true, run: this.items[this.sel] };
-      case 'up': this.sel = (this.sel - 1 + this.items.length) % Math.max(1, this.items.length); return null;
-      case 'down': this.sel = (this.sel + 1) % Math.max(1, this.items.length); return null;
+      case 'up': this.sel = (this.sel - 1 + n) % n; return null;
+      case 'down': this.sel = (this.sel + 1) % n; return null;
+      case 'pageup': this.sel = Math.max(0, this.sel - 10); return null;
+      case 'pagedown': this.sel = Math.min(n - 1, this.sel + 10); return null;
       case 'backspace':
         this.q = [...this.q].slice(0, -1).join('');
         this.filter();
         return null;
+    }
+    if (k.ctrl && k.name === 'u') {
+      this.q = '';
+      this.filter();
+      return null;
     }
     if (k.ch && !k.ctrl && !k.alt) {
       this.q += k.ch;
@@ -51,7 +88,7 @@ export class Palette {
   render(scr) {
     const W = scr.cols;
     const H = scr.rows;
-    const w = Math.min(70, W - 4);
+    const w = Math.min(76, W - 4);
     const listH = Math.max(1, Math.min(this.items.length || 1, H - 8, 14));
     const h = listH + 4;
     const x = Math.floor((W - w) / 2);
@@ -66,11 +103,13 @@ export class Palette {
       scr.set(x, y + j, j === 0 || j === h - 1 ? '+' : '|', T.overlayBorder);
       scr.set(x + w - 1, y + j, j === 0 || j === h - 1 ? '+' : '|', T.overlayBorder);
     }
-    scr.text(x + 2, y, '[ COMMANDS ]', T.overlayBorder);
+    scr.text(x + 2, y, `[ ${this.title} ]`, T.overlayBorder);
+    const count = `${this.items.length}${this.note}`;
+    scr.text(x + w - 3 - count.length, y, ` ${count} `, T.overlayDim);
     const prompt = '> ' + this.q;
     scr.text(x + 2, y + 1, truncate(prompt, w - 4), T.overlay);
     const top = Math.max(0, this.sel - listH + 1);
-    if (!this.items.length) scr.text(x + 2, y + 3, 'no matching command', T.overlayDim);
+    if (!this.items.length) scr.text(x + 2, y + 3, 'no match', T.overlayDim);
     for (let i = 0; i < listH; i++) {
       const c = this.items[top + i];
       if (!c) break;
