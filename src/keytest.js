@@ -1,0 +1,166 @@
+// `ase keys`: asks for every key ASE uses, one at a time, and reports which
+// ones reach it unchanged, which arrive as something else, and which never
+// arrive (taken by the terminal app, or not sent at all). Run it in a new
+// terminal app before relying on ASE there.
+import { createInputParser, keyLabel } from './input.js';
+import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
+
+const is = (name, { ctrl = false, alt = false, shift = false } = {}) => (k) =>
+  k.name === name && !!k.ctrl === ctrl && !!k.alt === alt && !!k.shift === shift;
+
+// [label, test, what ASE uses it for, risky]
+// Risky keys commonly close a tab or the whole app; they come last.
+const ctrlShift = (l, use) => [`Ctrl+Shift+${l.toUpperCase()}`, is(l, { ctrl: true, shift: true }), use];
+export const STEPS = [
+  ['Alt+T', is('t', { alt: true }), 'terminals (then 1-9, n, s ...)'],
+  ['Alt+W', is('w', { alt: true }), 'editor windows (then 1-9, x, s ...)'],
+  ['Alt+E', is('e', { alt: true }), 'explorer'],
+  ['Alt+O', is('o', { alt: true }), 'open a file by name'],
+  ['Alt+F', is('f', { alt: true }), 'search in all files'],
+  ['Alt+G', is('g', { alt: true }), 'git panel'],
+  ['Alt+P', is('p', { alt: true }), 'command palette'],
+  ['Alt+D', is('d', { alt: true }), 'detach'],
+  ['Alt+Q', is('q', { alt: true }), 'quit'],
+  ctrlShift('t', 'terminals'),
+  ctrlShift('e', 'explorer'),
+  ctrlShift('o', 'open a file by name'),
+  ctrlShift('f', 'search in all files'),
+  ctrlShift('g', 'git panel'),
+  ctrlShift('p', 'command palette'),
+  ['Ctrl+S', is('s', { ctrl: true }), 'save'],
+  ['Ctrl+F', is('f', { ctrl: true }), 'find in file'],
+  ['Ctrl+G', is('g', { ctrl: true }), 'go to line'],
+  ['Ctrl+Z', is('z', { ctrl: true }), 'undo'],
+  ['Ctrl+Y', is('y', { ctrl: true }), 'redo'],
+  ['Ctrl+A', is('a', { ctrl: true }), 'select all'],
+  ['Ctrl+C', is('c', { ctrl: true }), 'copy / stop a program'],
+  ['Ctrl+X', is('x', { ctrl: true }), 'cut'],
+  ['Ctrl+V', is('v', { ctrl: true }), 'paste ASE\'s clipboard'],
+  ['Ctrl+R', is('r', { ctrl: true }), 'regex in search / shell history'],
+  ['Shift+Right', is('right', { shift: true }), 'select'],
+  ['Shift+Down', is('down', { shift: true }), 'select lines'],
+  ['Ctrl+Left', is('left', { ctrl: true }), 'word left'],
+  ['Ctrl+Shift+Right', is('right', { ctrl: true, shift: true }), 'select a word'],
+  ['Ctrl+Home', is('home', { ctrl: true }), 'top of file'],
+  ['Home', is('home'), 'start of line'],
+  ['End', is('end'), 'end of line'],
+  ['PageUp', is('pageup'), 'page up'],
+  ['PageDown', is('pagedown'), 'page down'],
+  ['Shift+PageUp', is('pageup', { shift: true }), 'scroll a terminal back'],
+  ['Tab', is('tab'), 'indent / complete'],
+  ['Shift+Tab', is('tab', { shift: true }), 'outdent'],
+  ['Delete', is('delete'), 'delete'],
+  ['F2', is('f2'), 'rename in explorer'],
+  ['F3', is('f3'), 'next match'],
+  ['F4', is('f4'), 'next search result'],
+  ['Shift+F4', is('f4', { shift: true }), 'previous search result'],
+  ['Escape', is('escape'), 'close / cancel'],
+  ['Ctrl+T', is('t', { ctrl: true }), 'terminals, when Ctrl+Shift+T does not get through'],
+  ['Ctrl+E', is('e', { ctrl: true }), 'explorer, same'],
+  ['Ctrl+P', is('p', { ctrl: true }), 'palette, same'],
+  ['Ctrl+Shift+W', is('w', { ctrl: true, shift: true }), 'editor windows', true],
+  ['Ctrl+W', is('w', { ctrl: true }), 'editor windows, when Ctrl+Shift+W does not get through', true],
+  ['Ctrl+Shift+Q', is('q', { ctrl: true, shift: true }), 'quit', true],
+  ['Ctrl+Q', is('q', { ctrl: true }), 'quit, same', true],
+];
+
+function describe(k) {
+  if (k.name === 'paste') return `a paste (${JSON.stringify((k.text || '').slice(0, 20))})`;
+  return keyLabel(k);
+}
+
+// Pure core, so it can be tested without a terminal.
+export class KeyTest {
+  constructor(steps = STEPS) {
+    this.steps = steps;
+    this.i = 0;
+    this.results = []; // { label, use, status: 'ok' | 'other' | 'none', got }
+    this.last = '';
+  }
+
+  get done() {
+    return this.i >= this.steps.length;
+  }
+
+  // Returns true when the test is over.
+  onKey(k) {
+    if (k.response || this.done) return this.done;
+    const [label, test, use] = this.steps[this.i];
+    this.last = `${describe(k)}  ${JSON.stringify(k.raw || '')}`;
+    // The legacy control byte for Ctrl+Shift+X is the same as for Ctrl+X.
+    const legacyMatch = k.legacy && k.ctrl && test({ ...k, shift: true });
+    if (test(k)) this.results.push({ label, use, status: 'ok', got: describe(k) });
+    else if (k.name === 'enter' && !k.ctrl && !k.alt && !k.shift) this.results.push({ label, use, status: 'none' });
+    else if (k.name === 'q' && !k.ctrl && !k.alt) return (this.i = this.steps.length), true;
+    else this.results.push({ label, use, status: legacyMatch ? 'legacy' : 'other', got: describe(k) });
+    this.i++;
+    return this.done;
+  }
+
+  report() {
+    const by = (s) => this.results.filter((r) => r.status === s);
+    const ok = by('ok');
+    const legacy = by('legacy');
+    const other = by('other');
+    const none = by('none');
+    const lines = [`ASE key test: ${this.results.length} of ${this.steps.length} keys tried`, ''];
+    lines.push(`Reach ASE (${ok.length}): ${ok.map((r) => r.label).join('  ') || '-'}`);
+    if (legacy.length) lines.push('', `Arrive without Shift (${legacy.length}), so ASE sees Ctrl+letter:`, ...legacy.map((r) => `  ${r.label} -> ${r.got}`));
+    if (other.length) lines.push('', `Arrive as a different key (${other.length}):`, ...other.map((r) => `  ${r.label} -> ${r.got}   (${r.use})`));
+    if (none.length) lines.push('', `Never arrive (${none.length}), taken by the terminal app or not sent:`, ...none.map((r) => `  ${r.label}   (${r.use})`));
+    return lines.join('\n') + '\n';
+  }
+
+  render(cols, rows) {
+    const out = [];
+    const w = Math.max(40, Math.min(cols, 100));
+    out.push(` ASE key test${`step ${Math.min(this.i + 1, this.steps.length)} of ${this.steps.length}`.padStart(w - 14)}`);
+    out.push('');
+    if (!this.done) {
+      const [label, , use, risky] = this.steps[this.i];
+      out.push(`   Press:  ${label}`);
+      out.push(`           (${use})`);
+      out.push('');
+      if (risky) out.push('   Careful: in many terminal apps this key closes a tab or the app. Enter skips it.');
+      else out.push('   Nothing happens? Press Enter to mark it as not arriving.');
+      out.push('   If your terminal app reacts itself (a tab opens or closes, a menu shows),');
+      out.push('   come back here and press Enter.            q stops the test early.');
+    }
+    out.push('');
+    out.push(` ${'-'.repeat(w - 2)}`);
+    const mark = { ok: '[ok]', legacy: '[~~]', other: '[~~]', none: '[--]' };
+    const cells = this.results.map((r) => `${mark[r.status]} ${r.label}`);
+    const cw = 22;
+    const per = Math.max(1, Math.floor((w - 1) / cw));
+    const room = Math.max(0, rows - out.length - 3);
+    const cellRows = [];
+    for (let i = 0; i < cells.length; i += per) cellRows.push(' ' + cells.slice(i, i + per).map((c) => c.padEnd(cw)).join(''));
+    out.push(...cellRows.slice(Math.max(0, cellRows.length - room)));
+    while (out.length < rows - 1) out.push('');
+    out.length = rows - 1;
+    out.push(` last key: ${this.last}`);
+    return out.map((l) => l.slice(0, cols)).join('\r\n');
+  }
+}
+
+export function runKeyTest({ input = process.stdin, output = process.stdout } = {}) {
+  const t = new KeyTest();
+  const draw = () => output.write('\x1b[H\x1b[2J' + t.render(output.columns || 80, output.rows || 24));
+  const finish = () => {
+    parser.destroy();
+    input.setRawMode?.(false);
+    input.pause();
+    output.write(LEAVE_SCREEN + t.report());
+    process.exit(0);
+  };
+  const parser = createInputParser((k) => {
+    if (t.onKey(k)) return finish();
+    draw();
+  });
+  input.setRawMode?.(true);
+  input.setEncoding('utf8');
+  input.on('data', (d) => parser.feed(d));
+  output.on('resize', draw);
+  output.write(ENTER_SCREEN);
+  draw();
+}

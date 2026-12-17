@@ -9,6 +9,7 @@ const USAGE = `ASE - Advanced SSH Environment
   ase ls                list running sessions
   ase attach [NAME]     go back to a session
   ase kill NAME         end a session (closes its shells)
+  ase keys              check which of ASE's keys this terminal lets through
   ase --no-server       run in this terminal only; nothing survives it
   ase --help | --version
 
@@ -16,9 +17,10 @@ A session keeps running when you detach (Alt+D) or when the connection
 drops, so shells and unsaved files are still there when you come back.
 
 Inside ASE everything is keyboard driven:
-  Ctrl+Shift+T then 1-9   terminals        Ctrl+Shift+E   explorer
-  Ctrl+Shift+W then 1-9   windows          Ctrl+Shift+P   commands
-  Alt+<key> works the same way            Alt+D detach, Alt+Q quit
+  Alt+T then 1-9   terminals      Alt+E  explorer    Alt+F  search
+  Alt+W then 1-9   windows        Alt+O  open file   Alt+G  git
+  Alt+P            commands       Alt+D  detach      Alt+Q  quit
+  Ctrl+Shift+<key> works the same where the terminal sends it.
 
 Environment:
   ASE_SHELL      shell to start in terminals (default: $SHELL, or PowerShell on Windows)
@@ -58,6 +60,10 @@ export async function main(argv) {
   const client = () => import('./client.js');
   const cmd = argv[0];
   if (cmd === 'ls' || cmd === 'list') return (await client()).list();
+  if (cmd === 'keys') {
+    needTTY();
+    return (await import('./keytest.js')).runKeyTest();
+  }
   if (cmd === 'kill') {
     if (!argv[1]) return void process.stderr.write('ase: which session? usage: ase kill NAME (see ase ls)\n');
     return (await client()).kill(cleanName(argv[1]));

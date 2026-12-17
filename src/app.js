@@ -76,7 +76,8 @@ const TAGLINE = 'A d v a n c e d   S S H   E n v i r o n m e n t';
 const HELP = `ASE ${VERSION} - keyboard reference
 ==================================
 
-Global keys: Ctrl+Shift+<key>, or Alt+<key> (works in every terminal)
+Global keys: Alt+<key> (works in every terminal), or Ctrl+Shift+<key>
+where the terminal sends it
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -137,8 +138,11 @@ Settings
 
 Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
-  Ctrl+Shift+T and Ctrl+Shift+W for their own tabs, so ASE never sees them.
-  Use Alt+T / Alt+W, or unbind those keys in your terminal's settings.
+  Ctrl+Shift+T and Ctrl+Shift+W for their own tabs, and terminals built on
+  xterm.js (VS Code, browser and app-embedded terminals) send nothing at all
+  for Ctrl+Shift+<letter>, so ASE never sees them. Use Alt+<key>, or unbind
+  those keys in your terminal's settings. "ase keys" shows which of ASE's
+  keys a terminal lets through.
   Without the kitty keyboard protocol a terminal sends the same byte for
   Ctrl+T and Ctrl+Shift+T. In a shell ASE then waits for a digit after
   Ctrl+T / Ctrl+W, and passes any other key on to the shell with it.
@@ -689,6 +693,12 @@ export class App {
       return this.flash(`! cannot open ${path.basename(p)}: ${e.code || e.message}`);
     }
     this.placeDoc(doc);
+  }
+
+  // How to write a global key on screen: Ctrl+Shift only where this
+  // terminal is known to report it exactly; Alt+ gets through everywhere.
+  mod() {
+    return this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
   }
 
   openHelp() {
@@ -1389,7 +1399,7 @@ export class App {
     tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, hint);
     const ir = inner(r);
     if (!t) {
-      const msg = `no terminal open - Alt+${this.key('terminal')} (or Ctrl+Shift+${this.key('terminal')}) then 1`;
+      const msg = `no terminal open - ${this.mod()}${this.key('terminal')} then 1`;
       this.scr.text(ir.x + Math.max(0, Math.floor((ir.w - msg.length) / 2)), ir.y + Math.floor(ir.h / 2), truncate(msg, ir.w), T.dim);
       return null;
     }
@@ -1405,7 +1415,7 @@ export class App {
 
   drawWelcome(r) {
     const s = this.scr;
-    const cs = (w) => `Ctrl+Shift+${this.key(w)}`;
+    const cs = (w) => `${this.mod()}${this.key(w)}`;
     const rows = [
       [cs('terminal'), '1-9', 'terminals', 'n new  s split  m max  h hide'],
       [cs('window'), '1-9', 'windows', 'x close  s split  < > cycle'],
@@ -1417,7 +1427,7 @@ export class App {
       [cs('quit'), '', 'quit', ''],
     ];
     if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
-    const footer = 'Alt+<key> works too, wherever Ctrl+Shift is taken';
+    const footer = this.kbd === 'kitty' ? 'Alt+<key> works too, wherever Ctrl+Shift is taken' : 'Ctrl+Shift+<key> works too where the terminal sends it';
     const wide = r.w >= 64;
     const rowW = wide ? 62 : 33;
     const showArt = r.h >= ART.length + rows.length + 3 && r.w >= 26;

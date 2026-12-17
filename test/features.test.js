@@ -166,3 +166,25 @@ test('search matching: smart case and regex', () => {
   assert.deepEqual(re.map((r) => [r.line, r.col, r.len]), [[1, 1, 1], [2, 1, 2]]);
   assert.throws(() => makeMatcher('(', true));
 });
+
+import { KeyTest } from '../src/keytest.js';
+import { parseOne } from '../src/input.js';
+
+test('key test sorts keys into arrived, changed and missing', () => {
+  const t = new KeyTest();
+  const feed = (s) => t.onKey(parseOne(s, true).key);
+  feed('\x1bt'); // Alt+T as asked
+  feed('\x1bw'); // Alt+W
+  feed('\r'); // Alt+E never arrived
+  for (let i = 3; i < 9; i++) feed('\x1b' + 'ofgpdq'[i - 3]);
+  feed('\x14'); // Ctrl+Shift+T arrives as plain Ctrl+T
+  feed('x'); // Ctrl+Shift+E arrives as something else
+  const r = t.report();
+  assert.match(r, /Reach ASE \(8\): Alt\+T  Alt\+W  Alt\+O/);
+  assert.match(r, /Never arrive \(1\)[^\n]*\n  Alt\+E/);
+  assert.match(r, /Arrive without Shift \(1\)[^\n]*\n  Ctrl\+Shift\+T -> Ctrl\+T/);
+  assert.match(r, /different key \(1\):\n  Ctrl\+Shift\+E -> X/);
+  assert.match(t.render(80, 24), /Press:  Ctrl\+Shift\+O/);
+  feed('q');
+  assert.ok(t.done);
+});
