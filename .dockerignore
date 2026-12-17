@@ -1,0 +1,5 @@
+node_modules
+.git
+test-env/.keys/id_ase
+test-env/.keys/known_hosts
+*.log
