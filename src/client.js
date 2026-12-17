@@ -23,7 +23,7 @@ function startServer(name, cwd) {
   fs.closeSync(log);
 }
 
-export async function attach(name, { cwd = null } = {}) {
+export async function attach(name, { cwd = null, open = null } = {}) {
   let sock = await connect(name, { clean: true });
   let created = false;
   if (!sock) {
@@ -76,7 +76,7 @@ export async function attach(name, { cwd = null } = {}) {
     if (text) stdout.write(text + '\n');
     process.exit(reason === 'crashed' || !reason ? 1 : 0);
   });
-  send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, created });
+  send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, created, open });
 }
 
 export async function list() {

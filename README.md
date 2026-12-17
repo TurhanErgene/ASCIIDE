@@ -44,11 +44,20 @@ Needs Node.js 18+.
 
 ```sh
 npm install
-npm start                 # workspace = current folder
-node bin/ase.js ~/project # or open a specific folder
+npm link        # once: puts an `ase` command on your PATH (follows code changes)
 ```
 
-`npm install -g .` (or `npm link`) puts an `ase` command on your PATH.
+Then, from any folder, like `code .`:
+
+```sh
+ase .           # open this folder (or go back to its running session)
+ase ~/project   # open another folder
+ase notes.md    # open a file in its folder
+ase keys        # check which of ASE's keys this terminal lets through
+```
+
+Each folder gets its own session, even when two folders share a name.
+Running `ase` inside one of ASE's own shells is refused (it would nest).
 
 On a server: copy the folder over (without `node_modules`), then
 `npm install` there. The PTY library ships prebuilt binaries for Linux,

@@ -3,8 +3,9 @@ import path from 'node:path';
 
 const USAGE = `ASE - Advanced SSH Environment
 
-  ase [folder]          open a workspace, or go back to the one already
-                        running for that folder (default: current folder)
+  ase .                 open this folder (like "code ."), or go back to
+                        the session already running for it
+  ase FOLDER | FILE     open a folder, or a file in its folder
   ase -s NAME [folder]  use session NAME instead of the folder's name
   ase ls                list running sessions
   ase attach [NAME]     go back to a session
@@ -28,14 +29,48 @@ Environment:
   NO_COLOR       draw without colour
 `;
 
-function folderArg(args) {
-  const dir = args.find((a) => !a.startsWith('-'));
-  const cwd = path.resolve(dir || process.cwd());
-  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
-    process.stderr.write(`ase: not a folder: ${cwd}\n`);
+// The folder to open, and a file to open in it ("ase notes.txt" opens the
+// current folder when the file is inside it, else the file's own folder).
+function targetArg(args) {
+  const arg = args.find((a) => !a.startsWith('-'));
+  const here = process.cwd();
+  const p = path.resolve(arg || here);
+  let st;
+  try {
+    st = fs.statSync(p);
+  } catch {
+    process.stderr.write(`ase: no such file or folder: ${p}\n`);
     process.exit(1);
   }
-  return cwd;
+  if (st.isDirectory()) return { cwd: p, open: null };
+  const inside = !path.relative(here, p).startsWith('..') && !path.isAbsolute(path.relative(here, p));
+  return { cwd: inside ? here : path.dirname(p), open: p };
+}
+
+const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+// The session for a folder: the one already running for it, else the
+// folder's name, numbered when another folder of that name holds it.
+export async function sessionFor(cwd, { cleanName, sessionInfo }) {
+  const base = cleanName(path.basename(cwd));
+  for (let i = 1; i < 100; i++) {
+    const name = i === 1 ? base : cleanName(`${base.slice(0, 36)}-${i}`);
+    const info = await sessionInfo(name);
+    if (!info || samePath(path.resolve(info.cwd), cwd)) return name;
+  }
+  return base;
+}
+
+// Running ASE inside one of its own shells would show ASE inside ASE, with
+// the outer one catching every Alt key.
+function notInsideASE() {
+  if (process.env.ASE !== '1') return;
+  const s = process.env.ASE_SESSION;
+  process.stderr.write(
+    `ase: this shell is already inside ASE${s ? ` (session "${s}")` : ''}.\n` +
+      `  Open files here with Alt+O or the explorer (Alt+E), or detach (Alt+D) and run ase from a normal terminal.\n`,
+  );
+  process.exit(1);
 }
 
 function needTTY() {
@@ -70,6 +105,7 @@ export async function main(argv) {
   }
   if (cmd === 'attach' || cmd === 'a') {
     needTTY();
+    notInsideASE();
     let name = argv[1];
     if (!name) {
       const names = sessionNames();
@@ -83,16 +119,21 @@ export async function main(argv) {
   }
 
   needTTY();
+  notInsideASE();
   const sIdx = argv.findIndex((a) => a === '-s' || a === '--session');
   const named = sIdx >= 0 ? argv[sIdx + 1] : null;
   const rest = argv.filter((a, i) => i !== sIdx && i !== sIdx + 1 || sIdx < 0);
-  const cwd = folderArg(rest);
+  const { cwd, open } = targetArg(rest);
   const noServer = rest.includes('--no-server') || process.env.ASE_NO_SERVER === '1';
-  if (noServer) {
-    process.title = 'ase';
-    const { App } = await import('./app.js');
-    return new App({ cwd }).start();
-  }
   process.title = 'ase';
-  return (await client()).attach(cleanName(named || path.basename(cwd)), { cwd });
+  if (noServer) {
+    const { App } = await import('./app.js');
+    const app = new App({ cwd });
+    app.start();
+    if (open) app.openPath(open);
+    return;
+  }
+  const { sessionInfo } = await import('./session.js');
+  const name = named ? cleanName(named) : await sessionFor(cwd, { cleanName, sessionInfo });
+  return (await client()).attach(name, { cwd, open });
 }

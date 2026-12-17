@@ -9,6 +9,7 @@ import { sockPath, readMessages, send, connect } from './session.js';
 
 export async function runServer(name, cwd) {
   const started = Date.now();
+  process.env.ASE_SESSION = name; // shells started here know which session they are in
   const app = new App({ cwd, input: null, output: null });
   let client = null;
   let server = null;
@@ -53,6 +54,7 @@ export async function runServer(name, cwd) {
         if (client) drop('stolen');
         client = c;
         app.attachTTY({ write: (s) => send(c, { t: 'out', d: s }), columns: m.cols, rows: m.rows });
+        if (m.open) app.safe(() => app.openPath(m.open));
       } else if (m.t === 'in' && c === client) app.feed(m.d);
       else if (m.t === 'size' && c === client) {
         app.output.columns = m.cols;

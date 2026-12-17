@@ -188,3 +188,16 @@ test('key test sorts keys into arrived, changed and missing', () => {
   feed('q');
   assert.ok(t.done);
 });
+
+import { sessionFor } from '../src/main.js';
+import path from 'node:path';
+
+test('each folder gets its own session, even when two folders share a name', async () => {
+  const running = { app: { cwd: path.resolve('/work/a/app') }, 'app-2': { cwd: path.resolve('/work/b/app') } };
+  const sessionInfo = async (n) => running[n] || null;
+  const pick = (dir) => sessionFor(path.resolve(dir), { cleanName, sessionInfo });
+  assert.equal(await pick('/work/a/app'), 'app', 'same folder: back to its session');
+  assert.equal(await pick('/work/b/app'), 'app-2', 'the other app folder has its own');
+  assert.equal(await pick('/work/c/app'), 'app-3', 'a third one gets a new number');
+  assert.equal(await pick('/work/notes'), 'notes');
+});

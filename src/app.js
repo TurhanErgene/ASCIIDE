@@ -683,6 +683,15 @@ export class App {
     this.selectWindow(slot);
   }
 
+  // Open a file from the command line ("ase notes.txt"), in the editor.
+  openPath(p) {
+    this.openFile(p);
+    if (this.curDoc()?.file === p) {
+      this.panelMax = false;
+      this.setFocus('editor');
+    }
+  }
+
   openFile(p) {
     const have = this.wins.findIndex((d) => d && d.file === p);
     if (have >= 0) return this.selectWindow(have);
@@ -1428,8 +1437,9 @@ export class App {
     ];
     if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
     const footer = this.kbd === 'kitty' ? 'Alt+<key> works too, wherever Ctrl+Shift is taken' : 'Ctrl+Shift+<key> works too where the terminal sends it';
-    const wide = r.w >= 64;
-    const rowW = wide ? 62 : 33;
+    const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
+    const wide = r.w >= keyW + 51;
+    const rowW = (wide ? 49 : 20) + keyW;
     const showArt = r.h >= ART.length + rows.length + 3 && r.w >= 26;
     const showTag = showArt && r.h >= ART.length + rows.length + 6;
     const total = (showArt ? ART.length + 1 : 0) + (showTag ? 2 : 0) + rows.length + 2;
@@ -1448,7 +1458,7 @@ export class App {
     for (const [key, arg, name, more] of rows) {
       if (y >= r.y + r.h) break;
       let x = x0;
-      x += s.text(x, y, key.padEnd(13), T.key, r.x + r.w - x);
+      x += s.text(x, y, key.padEnd(keyW), T.key, r.x + r.w - x);
       x += s.text(x, y, arg.padEnd(5), T.key, r.x + r.w - x);
       x += s.text(x, y, name.padEnd(11), T.text, r.x + r.w - x);
       if (wide) s.text(x, y, more, T.dim, r.x + r.w - x);
