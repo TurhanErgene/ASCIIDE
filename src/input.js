@@ -100,7 +100,7 @@ function parsePlain(s) {
   const code = s.charCodeAt(0);
   const one = (k) => ({ len: 1, key: k });
   if (code === 0x0d) return one(key('enter', { raw: '\r' }));
-  if (code === 0x0a) return one(key('enter', { raw: '\n' }));
+  if (code === 0x0a) return one(key('j', { ctrl: true, raw: '\n', legacy: true })); // Ctrl+J; Enter sends CR
   if (code === 0x09) return one(key('tab', { raw: '\t' }));
   if (code === 0x7f || code === 0x08) return one(key('backspace', { raw: s[0] }));
   if (code === 0x00) return one(key('space', { ctrl: true, raw: '\x00', legacy: true }));

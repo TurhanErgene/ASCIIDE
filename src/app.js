@@ -32,7 +32,7 @@ const NULL_OUT = { write() {}, columns: 80, rows: 24 };
 // Prefixes that plain Ctrl+<key> must never trigger (Ctrl+D is too common),
 // and the only letters where plain Ctrl may stand in for Ctrl+Shift.
 const NO_LEGACY = new Set(['detach', 'search', 'git']);
-const LEGACY_LETTERS = new Set(['t', 'w', 'e', 'o', 'p', 'q']);
+const LEGACY_LETTERS = new Set(['t', 'e', 'o', 'q']);
 const CHORDS = new Set(['terminal', 'window']);
 
 // After the T or W prefix: a digit picks slot 1-9, these keys do the rest.
@@ -78,6 +78,12 @@ const HELP = `ASE ${VERSION} - keyboard reference
 
 Global keys: Alt+<key> (works in every terminal), or Ctrl+Shift+<key>
 where the terminal sends it
+
+VS Code keys
+  Ctrl+B         show / hide the sidebar      Ctrl+J    terminal: focus / hide
+  Alt+1-9        go to editor window N        Ctrl+W    close the editor window
+  Ctrl+PgUp/PgDn previous / next window (in a terminal: previous / next terminal)
+  Ctrl+P         open a file by name          F1        command palette
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -373,11 +379,38 @@ export class App {
     } else if (this.chord) {
       this.onChordKey(k);
     } else {
-      const p = this.matchPrefix(k);
-      if (p) this.onPrefix(p);
-      else this.routeKey(k);
+      if (!this.vscodeKey(k)) {
+        const p = this.matchPrefix(k);
+        if (p) this.onPrefix(p);
+        else this.routeKey(k);
+      }
     }
     this.requestRender();
+  }
+
+  // VS Code's keys, where they get through a terminal. Ctrl+B and Ctrl+J work
+  // even in a shell, as in VS Code; the rest leave a shell its own keys.
+  vscodeKey(k) {
+    const ctrl = k.ctrl && !k.alt && !k.shift;
+    const plainAlt = k.alt && !k.ctrl && !k.shift;
+    if (ctrl && k.name === 'b') return this.toggleSidebar(), true;
+    if (ctrl && k.name === 'j') {
+      if (this.panel && this.focus !== 'terminal' && this.curTerm()) this.focusTerminal();
+      else this.togglePanel();
+      return true;
+    }
+    if (plainAlt && /^[1-9]$/.test(k.name)) return this.selectWindow(Number(k.name) - 1), true;
+    if (k.name === 'f1' && !k.ctrl && !k.alt && !k.shift) return (this.palette = new Palette(this.commands())), true;
+    if (ctrl && (k.name === 'pageup' || k.name === 'pagedown')) {
+      const d = k.name === 'pageup' ? -1 : 1;
+      if (this.focus === 'terminal' && !this.copy) this.cycleTerminal(d);
+      else this.cycleWindow(d);
+      return true;
+    }
+    if (this.inShell() || !ctrl) return false;
+    if (k.name === 'p') return this.quickOpen(), true;
+    if (k.name === 'w') return this.curDoc() ? (this.closeWindow(), true) : false;
+    return false;
   }
 
   onResponse(k) {
@@ -1520,6 +1553,16 @@ export class App {
     return (r.startsWith('..') || path.isAbsolute(r) ? p : r).replace(/\\/g, '/');
   }
 
+  // Status bar keys for what has the focus; null means the global ones.
+  focusHints(P, k) {
+    const sk = (w) => `${P}${k(w)}`;
+    if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('o')} open  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
+    if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
+    if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
+    if (this.focus === 'editor' && this.curDoc()) return `${K('Ctrl+S')} save ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
+    return null;
+  }
+
   drawStatus(W, H) {
     const s = this.scr;
     const y = H - 1;
@@ -1553,14 +1596,18 @@ export class App {
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
     const k = (w) => K(this.key(w));
-    const long = `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
+    const focusLong = this.focusHints(P, k);
+    const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
     const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
     const note = this.note && this.note.until > Date.now() ? this.note : null;
     const text = note ? note.text : this.context();
     const need = strWidth(text) + 2;
-    if (W - x > this.hintWidth(long) + kbd.length + Math.max(30, need)) {
+    if (focusLong && W - x > this.hintWidth(long) + Math.min(need, 12)) {
+      rw = this.hintWidth(long);
+      this.drawHint(W - rw, y, rw, long);
+    } else if (W - x > this.hintWidth(long) + kbd.length + Math.max(30, need)) {
       rw = kbd.length + this.hintWidth(long);
       const rx = W - rw;
       s.text(rx, y, kbd, T.barDim);

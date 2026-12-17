@@ -66,6 +66,10 @@ macOS and Windows (x64 and arm64), so no compiler is needed. Start it with
 
 ## Keys
 
+VS Code keys work too: Ctrl+B sidebar, Ctrl+J terminal, Alt+1-9 window N,
+Ctrl+W close window, Ctrl+PgUp/PgDn previous/next, Ctrl+P open file, F1
+commands. The status bar shows the keys for whatever has the focus.
+
 Every global key is **Ctrl+Shift+<key>** or **Alt+<key>**: the two are
 interchangeable.
 

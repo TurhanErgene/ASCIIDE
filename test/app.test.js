@@ -86,14 +86,42 @@ test('legacy: Ctrl+T then a digit in a shell switches terminal', () => {
   assert.deepEqual(app.terms[0].sent, []);
 });
 
-test('legacy: Ctrl+W then a letter in a shell passes both keys through', () => {
+test('Ctrl+W goes to the shell in a terminal, closes the window in the editor', () => {
   const app = makeApp('legacy');
   press(app, '\x17');
-  assert.equal(app.chord?.what, 'window');
-  press(app, 'x');
   assert.equal(app.chord, null);
-  assert.deepEqual(app.terms[0].sent, ['\x17', 'x']);
+  assert.deepEqual(app.terms[0].sent, ['\x17']);
   assert.equal(app.wins.filter(Boolean).length, 2, 'no window was closed');
+  app.focusEditor();
+  press(app, '\x17');
+  assert.equal(app.wins.filter(Boolean).length, 1, 'Ctrl+W closed the editor window');
+});
+
+test('VS Code keys: Ctrl+B sidebar, Ctrl+J panel, Alt+1-9 windows, Ctrl+P open, F1 palette', () => {
+  const app = makeApp('legacy');
+  const side = app.sidebar;
+  press(app, '\x02');
+  assert.equal(app.sidebar, !side, 'Ctrl+B toggles the sidebar, even from a shell');
+  assert.deepEqual(app.terms[0].sent, [], 'and the shell does not get it');
+  press(app, '\x1b1');
+  assert.equal(app.focus, 'editor');
+  assert.equal(app.winIdx, 0, 'Alt+1 goes to window 1');
+  press(app, '\x1b2');
+  assert.equal(app.winIdx, 1, 'Alt+2 goes to window 2');
+  press(app, '\x1b[5;5~');
+  assert.equal(app.winIdx, 0, 'Ctrl+PageUp goes to the previous window');
+  press(app, '\n');
+  assert.equal(app.focus, 'terminal', 'Ctrl+J focuses the visible terminal');
+  press(app, '\n');
+  assert.equal(app.panel, false, 'Ctrl+J again hides it');
+  press(app, '\n');
+  assert.equal(app.panel, true);
+  app.focusEditor();
+  press(app, '\x10');
+  assert.ok(app.textIn || app.palette, 'Ctrl+P opens quick open');
+  press(app, '\x1b');
+  press(app, '\x1bOP');
+  assert.ok(app.palette, 'F1 opens the command palette');
 });
 
 test('legacy: Ctrl+W Ctrl+W then a letter deletes two words', () => {

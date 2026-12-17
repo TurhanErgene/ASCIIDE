@@ -149,6 +149,12 @@ export class Explorer {
   }
 
   render(scr, r, focused) {
+    // Key hints at the bottom when there is room, like the git view.
+    const hints = ['Enter open  a new', 'r rename  d delete', 'y path  R refresh'];
+    if (r.h >= 12) {
+      hints.forEach((h, i) => scr.text(r.x, r.y + r.h - hints.length + i, truncate(h, r.w), T.dim));
+      r = { ...r, h: r.h - hints.length - 1 };
+    }
     this.pageH = r.h;
     if (this.sel < this.top) this.top = this.sel;
     if (this.sel >= this.top + r.h) this.top = this.sel - r.h + 1;
