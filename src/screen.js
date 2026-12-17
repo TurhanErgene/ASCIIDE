@@ -85,7 +85,10 @@ export class Screen {
           b = x;
         }
       }
-      if (a < 0) continue;
+      // Never write the bottom-right cell: on Windows (ConPTY) that can wrap
+      // and scroll the whole screen up a line.
+      if (y === rows - 1 && b === cols - 1) b--;
+      if (a < 0 || b < a) continue;
       if (a > 0 && this.ch[row + a] === '') a--; // start on the wide char itself
       out += `\x1b[${y + 1};${a + 1}H`;
       for (let x = a; x <= b; x++) {
