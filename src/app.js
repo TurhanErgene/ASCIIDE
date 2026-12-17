@@ -84,6 +84,7 @@ VS Code keys
   Alt+1-9        go to editor window N        Ctrl+W    close the editor window
   Ctrl+PgUp/PgDn previous / next window (in a terminal: previous / next terminal)
   Ctrl+P         open a file by name          F1        command palette
+  Ctrl+L         redraw the whole screen (if it ever looks broken)
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -304,6 +305,13 @@ export class App {
     }
   }
 
+  // Draw every cell again, for when something else scribbled on the screen.
+  repaint() {
+    this.output.write('\x1b[0m\x1b[2J');
+    this.scr.resize(this.scr.cols, this.scr.rows);
+    this.renderNow();
+  }
+
   resize(cols = this.output.columns, rows = this.output.rows) {
     this.scr.resize(cols || 80, rows || 24);
     this.renderNow();
@@ -394,6 +402,8 @@ export class App {
     const ctrl = k.ctrl && !k.alt && !k.shift;
     const plainAlt = k.alt && !k.ctrl && !k.shift;
     if (ctrl && k.name === 'b') return this.toggleSidebar(), true;
+    // Ctrl+L repaints everything (a shell gets it too, to clear itself).
+    if (ctrl && k.name === 'l') return this.repaint(), !this.inShell();
     if (ctrl && k.name === 'j') {
       if (this.panel && this.focus !== 'terminal' && this.curTerm()) this.focusTerminal();
       else this.togglePanel();
@@ -1256,7 +1266,8 @@ export class App {
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
       { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
-      { label: 'View: Show / hide sidebar', keys: '', run: () => this.toggleSidebar() },
+      { label: 'View: Show / hide sidebar', keys: 'Ctrl+B', run: () => this.toggleSidebar() },
+      { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },

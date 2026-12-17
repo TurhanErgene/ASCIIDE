@@ -511,3 +511,15 @@ test('git view: diff, stage, commit from the keyboard', async () => {
   press(app, '\x1bg');
   assert.notEqual(app.focus, 'explorer', 'G again goes back');
 });
+
+test('Ctrl+L repaints every cell', () => {
+  const app = makeApp('legacy');
+  app.focusEditor();
+  const writes = [];
+  app.attached = true;
+  app.output = { write: (s) => writes.push(s), columns: 120, rows: 40 };
+  press(app, '\x0c');
+  const all = writes.join('');
+  assert.ok(all.includes('\x1b[2J'), 'clears the screen');
+  assert.ok(all.includes('ASE'), 'and draws everything again');
+});
