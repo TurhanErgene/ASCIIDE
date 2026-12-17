@@ -750,7 +750,7 @@ export class App {
   // How to write a global key on screen: Ctrl+Shift only where this
   // terminal is known to report it exactly; Alt+ gets through everywhere.
   mod() {
-    return this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
+    return 'Alt+'; // Ctrl+Shift+T/W are often the terminal app's own tab keys
   }
 
   openHelp() {
@@ -1231,7 +1231,7 @@ export class App {
   }
 
   commands() {
-    const P = this.kbd === 'kitty' ? 'C-S-' : 'Alt+';
+    const P = 'Alt+';
     const [Tk, Wk] = [this.key('terminal'), this.key('window')];
     return [
       { label: 'Terminal: New terminal', keys: `${P}${Tk} n`, run: () => this.newTerminal() },
@@ -1480,7 +1480,7 @@ export class App {
       [cs('quit'), '', 'quit', ''],
     ];
     if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
-    const footer = this.kbd === 'kitty' ? 'Alt+<key> works too, wherever Ctrl+Shift is taken' : 'Ctrl+Shift+<key> works too where the terminal sends it';
+    const footer = 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
     const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
     const wide = r.w >= keyW + 51;
     const rowW = (wide ? 49 : 20) + keyW;
@@ -1605,7 +1605,7 @@ export class App {
       : this.panes.editor ? ' EDITOR '
       : ' WELCOME ';
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
-    const P = this.kbd === 'kitty' ? 'Ctrl+Shift+' : 'Alt+';
+    const P = 'Alt+';
     const k = (w) => K(this.key(w));
     const focusLong = this.focusHints(P, k);
     const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
