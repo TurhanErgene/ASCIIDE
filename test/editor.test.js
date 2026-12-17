@@ -63,3 +63,16 @@ test('read-only windows refuse edits', () => {
   assert.match(msg, /read-only/);
   assert.equal(d.lines[0], 'x');
 });
+
+test('Left and Ctrl+Left move the cursor after the editor has drawn', async () => {
+  const { Screen } = await import('../src/screen.js');
+  const d = new Doc({ text: 'hello world' });
+  const scr = new Screen(() => {});
+  scr.resize(40, 10);
+  d.render(scr, { x: 0, y: 0, w: 40, h: 10 }, true);
+  d.handleKey({ name: 'end' }, 10);
+  d.handleKey({ name: 'left' }, 10);
+  assert.equal(d.cx, 10);
+  d.handleKey({ name: 'left', ctrl: true }, 10);
+  assert.equal(d.cx, 6);
+});

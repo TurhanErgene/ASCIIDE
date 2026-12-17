@@ -72,7 +72,7 @@ export class Doc {
     this.want = 0; // remembered column for up/down
     this.anchor = null; // other end of the selection
     this.top = 0;
-    this.left = 0;
+    this.scrollX = 0; // first visible column
     this.undoStack = [];
     this.redoStack = [];
     this.lastKind = '';
@@ -501,8 +501,8 @@ export class Doc {
     if (this.cy < this.top) this.top = this.cy;
     if (this.cy >= this.top + r.h) this.top = this.cy - r.h + 1;
     const vc = visCol(this.line(), this.cx);
-    if (vc < this.left) this.left = vc;
-    if (vc >= this.left + tw) this.left = vc - tw + 1;
+    if (vc < this.scrollX) this.scrollX = vc;
+    if (vc >= this.scrollX + tw) this.scrollX = vc - tw + 1;
     const sel = this.selRange();
     for (let i = 0; i < r.h; i++) {
       const ln = this.top + i;
@@ -514,7 +514,7 @@ export class Doc {
       scr.text(r.x, y, String(ln + 1).padStart(digits + 1) + ' | ', ln === this.cy ? T.gutterCur : T.gutter);
       this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
-    return focused ? { x: r.x + gw + vc - this.left, y: r.y + this.cy - this.top } : null;
+    return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + this.cy - this.top } : null;
   }
 
   drawLine(scr, x, y, ln, tw, sel) {
@@ -534,7 +534,7 @@ export class Doc {
       for (let i = s.indexOf(qq); i >= 0; i = s.indexOf(qq, i + qq.length)) hits.push(i);
     }
     const inHit = (i) => hits.some((h) => i >= h && i < h + this.search.length);
-    const L = this.left;
+    const L = this.scrollX;
     let v = 0;
     for (let i = 0; i < line.length; ) {
       const cp = line.codePointAt(i);
