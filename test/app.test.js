@@ -699,3 +699,25 @@ test('closing terminal 2 makes terminal 3 the new terminal 2', () => {
   assert.equal(app.terms[0], three, 'a shell that exits closes its gap too');
   assert.equal(app.curTerm(), three, 'focus follows it to its new number');
 });
+
+test('Ctrl+T then t / 1-9 works in kitty mode (Windows Terminal) too', () => {
+  for (const ctrlT of ['\x14', '\x1b[116;5u']) {
+    const app = makeApp('kitty');
+    app.focus = 'explorer';
+    press(app, ctrlT);
+    press(app, '2');
+    assert.equal(app.focus, 'terminal');
+    assert.equal(app.termIdx, 1);
+    app.focus = 'explorer';
+    press(app, ctrlT);
+    press(app, 't');
+    assert.equal(app.focus, 'terminal', 'Ctrl+T then t focuses the terminal');
+    // in a shell, Ctrl+T then a plain letter hands both keys to the shell
+    const t = app.curTerm();
+    t.sent = [];
+    press(app, ctrlT);
+    press(app, 'a');
+    assert.ok(t.sent.join('').includes('a'), JSON.stringify(t.sent));
+    assert.ok(t.sent.length >= 2, 'the shell got Ctrl+T too');
+  }
+});

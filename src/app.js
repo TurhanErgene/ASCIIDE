@@ -555,9 +555,11 @@ export class App {
     if (k.alt && !k.ctrl) return { what };
     if (k.ctrl && k.shift && !k.alt) return { what };
     if (NO_LEGACY.has(what) || !LEGACY_LETTERS.has(k.name)) return null;
-    // A classic terminal sends Ctrl+T for Ctrl+Shift+T. Outside a shell that
-    // is unambiguous enough; inside one, only T and W listen, with passthrough.
-    if (k.ctrl && !k.shift && !k.alt && k.legacy && this.kbd !== 'kitty') {
+    // Ctrl+T / E / O / Q: outside a shell they are ours; inside one only T
+    // listens, and hands the key to the shell when no terminal key follows.
+    // (Windows Terminal reports the kitty mode but keeps Ctrl+Shift+T for
+    // itself, so plain Ctrl+T must work in every mode.)
+    if (k.ctrl && !k.shift && !k.alt) {
       if (!this.inShell()) return { what };
       if (CHORDS.has(what)) return { what, passthrough: k };
     }
