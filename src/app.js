@@ -87,6 +87,8 @@ VS Code keys
   Ctrl+PgUp/PgDn previous / next window (in a terminal: previous / next terminal)
   Ctrl+P         open a file by name          F1        command palette
   Ctrl+L         redraw the whole screen (if it ever looks broken)
+  Alt+Arrows     move to the area in that direction: sidebar, editor,
+                 terminal, or the other half of a split
 
 Completion
   Typing 2 letters of a word lists matches: words from the open files and
@@ -423,6 +425,7 @@ export class App {
       return true;
     }
     if (plainAlt && /^[1-9]$/.test(k.name)) return this.selectWindow(Number(k.name) - 1), true;
+    if (plainAlt && ['left', 'right', 'up', 'down'].includes(k.name)) return this.moveFocus(k.name), true;
     if (k.name === 'f1' && !k.ctrl && !k.alt && !k.shift) return (this.palette = new Palette(this.commands())), true;
     if (ctrl && (k.name === 'pageup' || k.name === 'pagedown')) {
       const d = k.name === 'pageup' ? -1 : 1;
@@ -562,12 +565,30 @@ export class App {
     else this.comp = null;
   }
 
+  // Alt+Arrow: focus the area in that direction (split halves included).
+  moveFocus(dir) {
+    const f = this.focus;
+    const sp = f === 'terminal' ? this.panes.term : f === 'editor' ? this.panes.editor : null;
+    const other = f === 'terminal' ? () => this.otherTermPane() : () => this.otherEditorPane();
+    if (dir === 'left') {
+      if (sp && sp.right) return other();
+      if (f !== 'explorer') return this.sidebar || (this.sidebar = true), this.setFocus('explorer');
+    } else if (dir === 'right') {
+      if (f === 'explorer') return this.setFocus(this.prevFocus === 'terminal' ? 'terminal' : 'editor');
+      if (sp && !sp.right) return other();
+    } else if (dir === 'up') {
+      if (f === 'terminal' && !this.panelMax) return this.focusEditor();
+    } else if (dir === 'down') {
+      if (f === 'editor' || f === 'explorer') return this.focusTerminal();
+    }
+  }
+
   // ---------------------------------------------------------------- completion
 
   // The language server for a document's language, started on first use;
   // null when none is installed (or the settings turn it off).
   lspFor(d) {
-    if (!d?.file || !d.lang || d.readOnly || this.cfg?.lsp === false) return null;
+    if (!d?.file || !d.lang || d.readOnly || this.cfg?.lsp === false || process.env.ASE_NO_LSP === '1') return null;
     const id = d.lang.id;
     let c = this.lsps.get(id);
     if (c === undefined) {
@@ -822,11 +843,14 @@ export class App {
     this.setFocus('terminal');
   }
 
+  // Next / previous terminal, the other half of a split included.
   cycleTerminal(d) {
-    const open = this.terms.map((t, i) => (t && i !== this.panes.term?.other ? i : -1)).filter((i) => i >= 0);
+    const open = this.terms.map((t, i) => (t ? i : -1)).filter((i) => i >= 0);
     if (!open.length) return this.flash('no terminals open');
-    const pos = open.indexOf(this.termIdx);
-    this.selectTerminal(open[(pos + d + open.length) % open.length]);
+    const pos = Math.max(0, open.indexOf(this.termIdx));
+    const next = open[(pos + d + open.length) % open.length];
+    if (next === this.panes.term?.other) return this.otherTermPane();
+    this.selectTerminal(next);
   }
 
   toggleMax() {
@@ -856,11 +880,13 @@ export class App {
   }
 
   cycleWindow(d) {
-    const open = this.wins.map((w, i) => (w && i !== this.panes.editor?.other ? i : -1)).filter((i) => i >= 0);
+    const open = this.wins.map((w, i) => (w ? i : -1)).filter((i) => i >= 0);
     if (!open.length) return this.flash('no windows open');
     if (!open.includes(this.winIdx)) return this.selectWindow(open[0]);
     const pos = open.indexOf(this.winIdx);
-    this.selectWindow(open[(pos + d + open.length) % open.length]);
+    const next = open[(pos + d + open.length) % open.length];
+    if (next === this.panes.editor?.other) return this.otherEditorPane();
+    this.selectWindow(next);
   }
 
   placeDoc(doc) {

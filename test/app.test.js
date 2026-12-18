@@ -11,6 +11,7 @@ import { App } from '../src/app.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Never read the real user's settings in tests.
 process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
+process.env.ASE_NO_LSP = '1'; // no real language servers in tests
 const key = (s) => parseOne(s, true).key;
 
 function fakeTerm(label) {
@@ -548,4 +549,26 @@ test('word completion: suggests words from open files, Tab accepts, Esc closes',
   assert.equal(d.lines[3], 'calculate_total(items', 'Enter accepts too');
   typeText(app, ')\rre');
   assert.equal(app.comp?.items.some((i) => i.label === 'return'), true, 'Python keywords are offered');
+});
+
+test('split terminals: Ctrl+PgDn and Alt+Right reach the other half; Alt+Arrows move between areas', () => {
+  const app = makeApp('legacy');
+  app.makeTerm = () => fakeTerm('three');
+  app.toggleTermSplit();
+  const first = app.termIdx;
+  const half = app.panes.term.other;
+  press(app, '\x1b[6;5~');
+  assert.equal(app.termIdx, half, 'Ctrl+PgDn goes to the other half');
+  const right = app.panes.term.right;
+  press(app, right ? '\x1b[1;3D' : '\x1b[1;3C');
+  assert.equal(app.termIdx, first, 'Alt+Arrow toward the other half moves there');
+  press(app, '\x1b[1;3A');
+  assert.equal(app.focus, 'editor', 'Alt+Up goes to the editor');
+  press(app, '\x1b[1;3B');
+  assert.equal(app.focus, 'terminal', 'Alt+Down back to the terminal');
+  app.focusEditor();
+  press(app, '\x1b[1;3D');
+  assert.equal(app.focus, 'explorer', 'Alt+Left from the editor reaches the sidebar');
+  press(app, '\x1b[1;3C');
+  assert.equal(app.focus, 'editor', 'Alt+Right back');
 });
