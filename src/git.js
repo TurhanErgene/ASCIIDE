@@ -60,6 +60,104 @@ export function parseStatus(raw) {
   return res;
 }
 
+const codeStyles = () => ({ M: T.key, T: T.key, A: T.diffAdd, D: T.diffDel, R: T.dir, C: T.dir, U: T.error, '?': T.diffAdd, '*': T.key });
+const markKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+
+// Git marks for the file tree: a letter per changed file, '*' on folders
+// that contain changes. Reads `git status` in the background, so a big
+// repository never holds up the screen.
+export class GitMarks {
+  constructor(cwd, onChange) {
+    this.cwd = cwd;
+    this.onChange = onChange;
+    this.root = null;
+    this.map = new Map();
+    this.sig = '';
+    this.running = false;
+    this.again = false;
+    this.next = 0;
+  }
+
+  // Read the status again; without force at most every 2 s, and less often
+  // where git itself is slow.
+  async poll(force = false) {
+    if (this.running) {
+      this.again ||= force;
+      return;
+    }
+    if (!force && Date.now() < this.next) return;
+    this.running = true;
+    const t0 = Date.now();
+    try {
+      this.set(await this.read());
+    } finally {
+      this.running = false;
+      this.next = Date.now() + Math.max(1500, (Date.now() - t0) * 5);
+    }
+    if (this.again) {
+      this.again = false;
+      return this.poll(true);
+    }
+  }
+
+  // The raw status; '' outside a repository; null when git failed this time.
+  async read() {
+    if (!this.root) {
+      // --show-cdup, not --show-toplevel: keeps our spelling of the path
+      const r = await gitAsync(this.cwd, ['rev-parse', '--show-cdup'], 10000);
+      if (!r.ok) return '';
+      this.root = path.resolve(this.cwd, r.out.trim());
+    }
+    const s = await gitAsync(this.cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--', '.'], 30000);
+    if (s.ok) return s.out;
+    if (!/not a git repository/i.test(s.err)) return null;
+    this.root = null;
+    return '';
+  }
+
+  set(raw) {
+    if (raw === null || raw === this.sig) return;
+    this.sig = raw;
+    this.map = this.root ? buildMarks(parseStatus(raw), this.root, this.cwd) : new Map();
+    this.onChange?.();
+  }
+
+  // The mark for a path: 'M', 'A', '?', ... or '*' for a folder, or ''.
+  get(p) {
+    if (!this.map.size) return '';
+    const own = this.map.get(markKey(p));
+    if (own) return own;
+    // inside a folder that is new as a whole
+    for (let d = path.dirname(p); d.length >= this.root.length; d = path.dirname(d)) {
+      if (this.map.get(markKey(d)) === '?') return '?';
+      if (d === path.dirname(d)) break;
+    }
+    return '';
+  }
+
+  style(mark) {
+    return codeStyles()[mark] || T.text;
+  }
+}
+
+export function buildMarks(st, root, cwd) {
+  const map = new Map();
+  const put = (e) => {
+    const p = path.resolve(root, e.path);
+    const k = markKey(p);
+    const had = map.get(k);
+    // conflict first; a new file edited since it was staged stays new
+    map.set(k, had === 'U' || e.code === 'U' ? 'U' : had === 'A' && e.code !== 'D' ? 'A' : e.code);
+    for (let d = path.dirname(p); d.length > cwd.length; d = path.dirname(d)) {
+      if (!map.has(markKey(d))) map.set(markKey(d), '*');
+      if (d === path.dirname(d)) break;
+    }
+  };
+  st.staged.forEach(put);
+  st.changes.forEach(put);
+  return map;
+}
+
 export class GitView {
   constructor(cwd) {
     this.cwd = cwd;
@@ -196,7 +294,7 @@ export class GitView {
       if (selRow >= this.top + listH) this.top = selRow - listH + 1;
     }
     this.top = Math.max(0, Math.min(this.top, Math.max(0, rows.length - listH)));
-    const codeStyle = { M: T.key, A: T.diffAdd, D: T.diffDel, R: T.dir, C: T.dir, U: T.error, '?': T.dim };
+    const codeStyle = { ...codeStyles(), '?': T.dim };
     for (let i = 0; i < listH; i++) {
       const row = rows[this.top + i];
       if (!row) break;

@@ -721,3 +721,53 @@ test('Ctrl+T then t / 1-9 works in kitty mode (Windows Terminal) too', () => {
     assert.ok(t.sent.length >= 2, 'the shell got Ctrl+T too');
   }
 });
+
+test('git marks in the file tree: letters on files, * on folders, gone after a commit', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-marks-'));
+  const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+  const put = (f, s) => {
+    fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    fs.writeFileSync(path.join(dir, f), s);
+  };
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.name', 'Asciide Test');
+  g('config', 'user.email', 'test@example.invalid');
+  g('config', 'commit.gpgsign', 'false');
+  for (const f of ['same.txt', 'src/deep/a b.js', 'gone/x.txt', 'gone/y.txt']) put(f, 'one\n');
+  g('add', '.');
+  g('commit', '-q', '-m', 'first');
+  put('src/deep/a b.js', 'two\n');
+  put('added.txt', 'x\n');
+  g('add', 'added.txt');
+  put('added.txt', 'x\ny\n');
+  put('fresh/new.txt', 'x\n');
+  fs.rmSync(path.join(dir, 'gone/x.txt'));
+
+  const app = makeApp('legacy', dir);
+  const m = app.explorer.marks;
+  await m.poll(true);
+  const at = (f) => m.get(path.join(dir, f));
+  assert.equal(at('src/deep/a b.js'), 'M');
+  assert.equal(at('src/deep'), '*');
+  assert.equal(at('src'), '*');
+  assert.equal(at('gone'), '*', 'a deleted file marks its folder');
+  assert.equal(at('gone/y.txt'), '');
+  assert.equal(at('added.txt'), 'A', 'new and staged, then edited: still new');
+  assert.equal(at('fresh'), '?');
+  assert.equal(at('fresh/new.txt'), '?', 'files in a new folder are new');
+  assert.equal(at('same.txt'), '');
+  assert.match(screenText(app), /v? ?src\/ +\*/);
+  assert.match(screenText(app), /added\.txt +A/);
+
+  // opened one level down: paths still line up
+  const sub = makeApp('legacy', path.join(dir, 'src'));
+  await sub.explorer.marks.poll(true);
+  assert.equal(sub.explorer.marks.get(path.join(dir, 'src', 'deep')), '*');
+
+  g('add', '-A');
+  g('commit', '-q', '-m', 'second');
+  await m.poll(true);
+  assert.equal(m.map.size, 0, 'clean after the commit');
+  clearInterval(app.watchTimer);
+  clearInterval(sub.watchTimer);
+});

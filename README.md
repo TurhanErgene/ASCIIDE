@@ -99,7 +99,9 @@ which slots are open.
   collapse or go to the parent, `Enter` opens. `a` creates a file (end the
   name with `/` for a folder; `src/new.js` makes `src/` too), `r` or `F2`
   renames, `d` or `Delete` deletes after asking (no trash), `y` copies the
-  path, `R` refreshes.
+  path, `R` refreshes. In a git repository changed files carry a letter
+  (`M` changed, `A` added, `?` new, `U` conflict) and folders with changes
+  a `*`.
 - **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo,
   `Shift+arrows` select, `Ctrl+A` select all, `Ctrl+C` / `Ctrl+X` / `Ctrl+V`
   copy, cut and paste (with nothing selected they act on the whole line),

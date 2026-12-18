@@ -16,7 +16,7 @@ import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
 import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
-import { GitView, git, gitAsync } from './git.js';
+import { GitMarks, GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
@@ -141,6 +141,8 @@ Explorer
   a              new file (end with / for a folder)
   r / F2         rename                d / Del   delete (asks first)
   y              copy path             R         refresh
+  Letters at the right are git's: M changed, A added (staged), ? new,
+  R renamed, U conflict; * marks a folder with changes inside.
 
 Git ({git})
   Up/Down j/k    move                  Enter / d  show the diff in a window
@@ -247,6 +249,7 @@ export class App {
     this.lspTimer = null;
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
     this.git = new GitView(cwd);
+    this.explorer.marks = new GitMarks(cwd, () => this.requestRender());
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
@@ -306,6 +309,7 @@ export class App {
     this.kbd = 'detecting';
     this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
+    this.explorer.marks.poll(true);
     clearTimeout(this.detectTimer);
     this.detectTimer = setTimeout(() => {
       if (this.kbd === 'detecting') {
@@ -372,6 +376,7 @@ export class App {
 
   autoRefresh() {
     if (!this.attached || !this.sidebar || this.sideView === 'git' || this.textIn) return;
+    this.explorer.marks.poll();
     if (this.explorer.refresh()) {
       forgetFiles();
       this.requestRender();
@@ -1682,7 +1687,7 @@ export class App {
       { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
       { label: 'View: Show / hide sidebar', keys: 'Ctrl+B', run: () => this.toggleSidebar() },
       { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
-      { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
+      { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh(), this.explorer.marks.poll(true)) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
       { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
