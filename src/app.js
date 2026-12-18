@@ -16,6 +16,7 @@ import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
+import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
@@ -209,6 +210,7 @@ export class App {
     this.search = null; // search-in-files view (kept, so F4 can step through results)
     this.searchOpen = false;
     this.copy = null; // CopyMode of the focused terminal
+    this.comp = null; // open completion list in the editor
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
     this.git = new GitView(cwd);
     this.clip = null; // { text, line }
@@ -539,8 +541,56 @@ export class App {
       if (!d.find(this.lastSearch, k.shift ? -1 : 1)) this.flash(`! no match for "${this.lastSearch}"`);
       return;
     }
+    if (this.comp && this.compKey(k, d)) return;
+    if ((k.alt && !k.ctrl && k.name === '/') || (k.ctrl && !k.alt && k.name === 'space')) return this.complete(d, true);
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
+    const typed = k.ch && !k.ctrl && !k.alt;
+    if (typed || (this.comp && k.name === 'backspace' && !k.ctrl && !k.alt)) this.complete(d, false, typed ? k.ch : '');
+    else this.comp = null;
+  }
+
+  // ---------------------------------------------------------------- completion
+
+  // Keys while the list is open; true when used.
+  compKey(k, d) {
+    const c = this.comp;
+    const plain = !k.ctrl && !k.alt && !k.shift;
+    if (!plain && !(k.name === 'tab' && !k.ctrl && !k.alt)) return false;
+    if (k.name === 'up') return c.move(-1), true;
+    if (k.name === 'down') return c.move(1), true;
+    if (k.name === 'pageup') return c.move(-8), true;
+    if (k.name === 'pagedown') return c.move(8), true;
+    if (k.name === 'escape') return (this.comp = null), true;
+    if ((k.name === 'tab' && !k.shift) || k.name === 'enter') {
+      const it = c.selected;
+      this.comp = null;
+      if (!it) return false; // empty list: the key does its usual job
+      d.anchor = { cy: d.cy, cx: c.start };
+      d.insertText(it.insert ?? it.label);
+      return true;
+    }
+    return false;
+  }
+
+  // Open or refresh the list for the word at the cursor. manual: asked for
+  // with Alt+/ or Ctrl+Space; trig: the character just typed.
+  complete(d, manual, trig = '') {
+    if (d.readOnly || d.anchor) return void (this.comp = null);
+    const { start, prefix } = prefixAt(d.line(), d.cx);
+    const member = trig === '.' && this.lspFor?.(d);
+    if (!manual && !member && prefix.length < 2) return void (this.comp = null);
+    const c = new Completion(d, d.cy, start, prefix);
+    const words = wordsOf(this.wins.filter(Boolean));
+    for (const w of keywordsFor(d.lang)) if (!words.has(w)) words.set(w, 1);
+    const local = prefix ? rank(prefix, words).slice(0, 200) : [];
+    c.setItems(local);
+    this.comp = c;
+    const pending = this.lspComplete?.(d, c, local);
+    if (!c.items.length && !pending) {
+      this.comp = null;
+      if (manual) this.flash('no suggestions');
+    }
   }
 
   // ---------------------------------------------------------------- actions
@@ -1310,6 +1360,8 @@ export class App {
   }
 
   fixFocus() {
+    const c = this.comp;
+    if (c && (this.focus !== 'editor' || this.curDoc() !== c.doc || c.doc.cy !== c.line || c.doc.cx < c.start)) this.comp = null;
     const es = this.panes.editor;
     if (es) {
       if (es.other >= 0 && !this.wins[es.other]) es.other = -1;
@@ -1371,6 +1423,7 @@ export class App {
     if (L.side) this.drawExplorer(L.side);
     if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
     if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
+    if (this.comp && cursor && this.focus === 'editor') this.comp.render(scr, cursor, { x: 0, y: 1, w: W, h: H - 2 });
     const statusCursor = this.drawStatus(W, H);
     if (this.searchOpen) cursor = this.search.render(scr);
     else if (this.palette) cursor = this.palette.render(scr);

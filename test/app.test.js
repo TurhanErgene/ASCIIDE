@@ -523,3 +523,29 @@ test('Ctrl+L repaints every cell', () => {
   assert.ok(all.includes('\x1b[2J'), 'clears the screen');
   assert.ok(all.includes('ASE'), 'and draws everything again');
 });
+
+test('word completion: suggests words from open files, Tab accepts, Esc closes', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-comp-'));
+  fs.writeFileSync(path.join(dir, 'a.py'), 'def calculate_total(items):\n    return sum(items)\n\n');
+  const app = makeApp('legacy', dir);
+  app.openFile(path.join(dir, 'a.py'));
+  const d = app.curDoc();
+  d.cy = 3; d.cx = 0;
+  typeText(app, 'cal');
+  assert.ok(app.comp, 'list opens after a few letters');
+  assert.equal(app.comp.selected.label, 'calculate_total');
+  screenText(app); // draws without errors
+  press(app, '\t');
+  assert.equal(d.lines[3], 'calculate_total');
+  assert.equal(app.comp, null);
+  typeText(app, '(it');
+  assert.equal(app.comp?.selected?.label, 'items');
+  press(app, '\x1b');
+  assert.equal(app.comp, null, 'Esc closes the list');
+  assert.equal(d.lines[3], 'calculate_total(it', 'and keeps the text');
+  typeText(app, 'e');
+  press(app, '\r');
+  assert.equal(d.lines[3], 'calculate_total(items', 'Enter accepts too');
+  typeText(app, ')\rre');
+  assert.equal(app.comp?.items.some((i) => i.label === 'return'), true, 'Python keywords are offered');
+});

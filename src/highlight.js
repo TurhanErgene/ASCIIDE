@@ -46,6 +46,7 @@ const LANGS = {
   md: { md: true },
   diff: { diff: true },
 };
+for (const [id, lang] of Object.entries(LANGS)) lang.id = id;
 export const DIFF_LANG = LANGS.diff;
 
 const BY_EXT = {
