@@ -564,11 +564,53 @@ test('split terminals: Ctrl+PgDn and Alt+Right reach the other half; Alt+Arrows 
   assert.equal(app.termIdx, first, 'Alt+Arrow toward the other half moves there');
   press(app, '\x1b[1;3A');
   assert.equal(app.focus, 'editor', 'Alt+Up goes to the editor');
-  press(app, '\x1b[1;3B');
-  assert.equal(app.focus, 'terminal', 'Alt+Down back to the terminal');
+  press(app, '\n');
+  assert.equal(app.focus, 'terminal', 'Ctrl+J back to the terminal');
   app.focusEditor();
   press(app, '\x1b[1;3D');
   assert.equal(app.focus, 'explorer', 'Alt+Left from the editor reaches the sidebar');
   press(app, '\x1b[1;3C');
   assert.equal(app.focus, 'editor', 'Alt+Right back');
+});
+
+test('VS Code editing keys: move, copy, delete lines, comment, select next match', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-edit-'));
+  fs.writeFileSync(path.join(dir, 'a.py'), 'one\ntwo\nthree\none\n');
+  const app = makeApp('legacy', dir);
+  app.openFile(path.join(dir, 'a.py'));
+  const d = app.curDoc();
+  press(app, '\x1b[1;3B'); // Alt+Down
+  assert.deepEqual(d.lines.slice(0, 2), ['two', 'one'], 'Alt+Down moves the line down');
+  assert.equal(d.cy, 1);
+  press(app, '\x1b[1;3A'); // Alt+Up
+  assert.deepEqual(d.lines.slice(0, 2), ['one', 'two']);
+  press(app, '\x1b[1;4B'); // Alt+Shift+Down
+  assert.deepEqual(d.lines.slice(0, 3), ['one', 'one', 'two'], 'Alt+Shift+Down copies it');
+  assert.equal(d.cy, 1);
+  press(app, '\x0b'); // Ctrl+K from a classic terminal = Ctrl+Shift+K
+  assert.deepEqual(d.lines.slice(0, 2), ['one', 'two'], 'Ctrl+Shift+K deletes the line');
+  press(app, '\x1f'); // Ctrl+/
+  assert.equal(d.lines[1], '# two', 'Ctrl+/ comments');
+  press(app, '\x1f');
+  assert.equal(d.lines[1], 'two', 'and uncomments');
+  d.cy = 0; d.cx = 1;
+  press(app, '\x04'); // Ctrl+D
+  assert.equal(d.selText(), 'one', 'Ctrl+D selects the word');
+  press(app, '\x04');
+  assert.equal(d.cy, 3, 'then its next match');
+  assert.equal(d.selText(), 'one');
+});
+
+test('key bindings can be changed in the settings, and listed', () => {
+  const app = makeApp('legacy');
+  app.applyConfig({ cfg: { ...app.cfg, keybindings: { 'Ctrl+Shift+D': 'editor.copyLineDown', 'alt+up': null, 'ctrl+e': 'nope.cmd' } } });
+  assert.deepEqual(app.bindings.get('ctrl+shift+d'), ['editor.copyLineDown']);
+  assert.equal(app.bindings.has('alt+up'), false, 'null frees a key');
+  app.showKeys();
+  const keys = app.curDoc();
+  assert.equal(keys.title, 'keys');
+  assert.ok(keys.lines.some((l) => /Ctrl\+Shift\+D\s+Copy line/.test(l)));
+  assert.ok(keys.lines.some((l) => /Alt\+T then 1-9\s+terminal/.test(l)));
+  const msg = app.applyConfig({ cfg: { ...app.cfg, keybindings: { 'ctrl+e': 'nope.cmd' } } });
+  assert.match(msg, /unknown command "nope.cmd"/);
 });

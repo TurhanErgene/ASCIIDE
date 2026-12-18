@@ -16,6 +16,7 @@ import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
+import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
@@ -413,30 +414,98 @@ export class App {
 
   // VS Code's keys, where they get through a terminal. Ctrl+B and Ctrl+J work
   // even in a shell, as in VS Code; the rest leave a shell its own keys.
+  // Key bindings from keybindings.js and the settings. True when a key ran
+  // a command.
   vscodeKey(k) {
-    const ctrl = k.ctrl && !k.alt && !k.shift;
-    const plainAlt = k.alt && !k.ctrl && !k.shift;
-    if (ctrl && k.name === 'b') return this.toggleSidebar(), true;
-    // Ctrl+L repaints everything (a shell gets it too, to clear itself).
-    if (ctrl && k.name === 'l') return this.repaint(), !this.inShell();
-    if (ctrl && k.name === 'j') {
-      if (this.panel && this.focus !== 'terminal' && this.curTerm()) this.focusTerminal();
-      else this.togglePanel();
-      return true;
+    const cmds = this.bindings && lookup(this.bindings, k);
+    if (!cmds) return false;
+    for (const name of cmds) {
+      if (!this.bindingApplies(COMMANDS[name].when)) continue;
+      this.runCommand(name);
+      // Ctrl+L also reaches a shell, so it can clear itself.
+      return !(name === 'view.redraw' && this.inShell());
     }
-    if (plainAlt && /^[1-9]$/.test(k.name)) return this.selectWindow(Number(k.name) - 1), true;
-    if (plainAlt && ['left', 'right', 'up', 'down'].includes(k.name)) return this.moveFocus(k.name), true;
-    if (k.name === 'f1' && !k.ctrl && !k.alt && !k.shift) return (this.palette = new Palette(this.commands())), true;
-    if (ctrl && (k.name === 'pageup' || k.name === 'pagedown')) {
-      const d = k.name === 'pageup' ? -1 : 1;
-      if (this.focus === 'terminal' && !this.copy) this.cycleTerminal(d);
-      else this.cycleWindow(d);
-      return true;
-    }
-    if (this.inShell() || !ctrl) return false;
-    if (k.name === 'p') return this.quickOpen(), true;
-    if (k.name === 'w') return this.curDoc() ? (this.closeWindow(), true) : false;
     return false;
+  }
+
+  bindingApplies(when) {
+    const inEditor = this.focus === 'editor' && !!this.curDoc();
+    if (when === 'editor') return inEditor;
+    if (when === 'notEditor') return !inEditor;
+    if (when === 'noShell') return !this.inShell();
+    return true;
+  }
+
+  runCommand(name) {
+    const d = this.curDoc();
+    const ed = (f) => {
+      const msg = f(d);
+      if (d.blocked) this.flash('! this window is read-only');
+      else if (msg) this.flash(msg);
+      this.lspTouch(d);
+    };
+    const go = name.startsWith('window.goto') ? Number(name.slice(11)) : 0;
+    if (go) return this.selectWindow(go - 1);
+    switch (name) {
+      case 'view.toggleSidebar': return this.toggleSidebar();
+      case 'view.toggleTerminal':
+        if (this.panel && this.focus !== 'terminal' && this.curTerm()) return this.focusTerminal();
+        return this.togglePanel();
+      case 'view.redraw': return this.repaint();
+      case 'view.commandPalette': return void (this.palette = new Palette(this.commands()));
+      case 'view.keys': return this.showKeys();
+      case 'view.next':
+      case 'view.previous': {
+        const dir = name === 'view.next' ? 1 : -1;
+        return this.focus === 'terminal' && !this.copy ? this.cycleTerminal(dir) : this.cycleWindow(dir);
+      }
+      case 'focus.left': return this.moveFocus('left');
+      case 'focus.right': return this.moveFocus('right');
+      case 'focus.up': return this.moveFocus('up');
+      case 'focus.down': return this.moveFocus('down');
+      case 'file.quickOpen': return this.quickOpen();
+      case 'window.close': return this.closeWindow();
+      case 'editor.moveLineUp': return ed((x) => x.moveLines(-1));
+      case 'editor.moveLineDown': return ed((x) => x.moveLines(1));
+      case 'editor.copyLineUp': return ed((x) => x.copyLines(-1));
+      case 'editor.copyLineDown': return ed((x) => x.copyLines(1));
+      case 'editor.deleteLine': return ed((x) => x.deleteLines());
+      case 'editor.toggleComment': return ed((x) => x.toggleComment());
+      case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
+      case 'editor.complete': return this.complete(d, true);
+    }
+  }
+
+  // A read-only window listing every key binding.
+  showKeys() {
+    const P = 'Alt+';
+    const rows = [];
+    const add = (key, what) => rows.push(`  ${key.padEnd(22)} ${what}`);
+    rows.push('ASE keys', '========', '', 'Global (change the letters with "keys" in the settings file)');
+    for (const [l, what] of Object.entries(this.prefix).sort((x, y) => x[1].localeCompare(y[1]))) {
+      add(`${P}${l.toUpperCase()}${what === 'terminal' || what === 'window' ? ' then 1-9' : ''}`, what);
+    }
+    rows.push('', 'Key bindings (change them with "keybindings" in the settings file)');
+    const byKey = [...this.bindings.entries()].sort((x, y) => x[0].localeCompare(y[0]));
+    for (const [key, cmds] of byKey) add(bindingLabel(key), cmds.map((c) => `${COMMANDS[c].label}  [${c}]`).join('  /  '));
+    rows.push(
+      '',
+      'Settings example:',
+      '  "keybindings": {',
+      '    "ctrl+shift+d": "editor.copyLineDown",',
+      '    "alt+up": null',
+      '  }',
+      '',
+      'Commands you can bind:',
+      ...Object.entries(COMMANDS).map(([c, v]) => `  ${c.padEnd(26)} ${v.label}`),
+    );
+    const doc = new Doc({ title: 'keys', text: rows.join('\n'), readOnly: true });
+    const i = this.wins.findIndex((w) => w?.title === 'keys' && w.readOnly);
+    if (i >= 0) {
+      this.wins[i] = doc;
+      return this.selectWindow(i);
+    }
+    this.placeDoc(doc);
   }
 
   onResponse(k) {
@@ -556,7 +625,6 @@ export class App {
       return;
     }
     if (this.comp && this.compKey(k, d)) return;
-    if ((k.alt && !k.ctrl && k.name === '/') || (k.ctrl && !k.alt && k.name === 'space')) return this.complete(d, true);
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
     this.lspTouch(d, k.ctrl && k.name === 's');
@@ -980,6 +1048,9 @@ export class App {
     termPrefs.shell = cfg.shell;
     termPrefs.scrollback = cfg.scrollback;
     this.prefix = Object.fromEntries(Object.entries(cfg.keys).map(([what, l]) => [l, what]));
+    const kb = buildBindings(cfg.keybindings);
+    this.bindings = kb.map;
+    warnings = [...warnings, ...kb.warnings];
     setHidden(cfg.exclude);
     setSkipped(cfg.exclude);
     this.panelRatio = cfg.panelHeight;
@@ -1441,6 +1512,7 @@ export class App {
       { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh()) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
+      { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
       { label: 'ASE: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },

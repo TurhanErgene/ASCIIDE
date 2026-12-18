@@ -160,6 +160,104 @@ export class Doc {
     return true;
   }
 
+  // The lines the selection covers, or the cursor's line: [first, last].
+  lineSpan() {
+    const r = this.selRange();
+    if (!r) return [this.cy, this.cy];
+    return [r.a.cy, r.b.cx === 0 && r.b.cy > r.a.cy ? r.b.cy - 1 : r.b.cy];
+  }
+
+  shiftRows(n) {
+    this.cy += n;
+    if (this.anchor) this.anchor.cy += n;
+    this.hlFrom = 0;
+  }
+
+  moveLines(dir) {
+    const [a, b] = this.lineSpan();
+    if (dir < 0 ? a === 0 : b >= this.lines.length - 1) return;
+    if (!this.edit('moveLines')) return;
+    const block = this.lines.splice(a, b - a + 1);
+    this.lines.splice(a + dir, 0, ...block);
+    this.shiftRows(dir);
+  }
+
+  copyLines(dir) {
+    const [a, b] = this.lineSpan();
+    if (!this.edit('copyLines')) return;
+    this.lines.splice(b + 1, 0, ...this.lines.slice(a, b + 1));
+    this.shiftRows(dir > 0 ? b - a + 1 : 0);
+  }
+
+  deleteLines() {
+    const [a, b] = this.lineSpan();
+    if (!this.edit('deleteLines')) return;
+    this.lines.splice(a, b - a + 1);
+    if (!this.lines.length) this.lines.push('');
+    this.anchor = null;
+    this.cy = Math.min(a, this.lines.length - 1);
+    this.setX(Math.min(this.cx, this.line().length));
+    this.hlFrom = 0;
+  }
+
+  // Add or remove the language's line comment on the selected lines.
+  toggleComment() {
+    const mark = this.lang?.line;
+    if (!mark) return 'this file type has no line comments';
+    const [a, b] = this.lineSpan();
+    const filled = this.lines.slice(a, b + 1).filter((l) => l.trim());
+    if (!filled.length || !this.edit('comment')) return null;
+    const off = filled.every((l) => l.trimStart().startsWith(mark));
+    const ind = Math.min(...filled.map((l) => l.length - l.trimStart().length));
+    for (let i = a; i <= b; i++) {
+      const l = this.lines[i];
+      if (!l.trim()) continue;
+      if (off) {
+        const j = l.indexOf(mark);
+        const rest = l.slice(j + mark.length);
+        this.lines[i] = l.slice(0, j) + (rest.startsWith(' ') ? rest.slice(1) : rest);
+      } else this.lines[i] = l.slice(0, ind) + mark + ' ' + l.slice(ind);
+    }
+    if (this.anchor) this.anchor.cx = Math.min(this.anchor.cx, this.lines[this.anchor.cy].length);
+    this.setX(Math.min(this.cx, this.line().length));
+    this.hlFrom = 0;
+    return null;
+  }
+
+  // First press selects the word at the cursor; then each press selects its
+  // next match (one selection, not several cursors).
+  selectNextMatch() {
+    const r = this.selRange();
+    if (!r || r.a.cy !== r.b.cy) {
+      const l = this.line();
+      const W = /[\p{L}\p{N}_$]/u;
+      let a = this.cx;
+      let b = this.cx;
+      while (a > 0 && W.test(l[a - 1])) a--;
+      while (b < l.length && W.test(l[b])) b++;
+      if (a === b) return 'no word at the cursor';
+      this.anchor = { cy: this.cy, cx: a };
+      this.setX(b);
+      return null;
+    }
+    const q = this.selText();
+    let y = r.b.cy;
+    let from = r.b.cx;
+    for (let n = 0; n <= this.lines.length; n++) {
+      const i = this.lines[y].indexOf(q, from);
+      if (i >= 0) {
+        this.anchor = { cy: y, cx: i };
+        this.cy = y;
+        this.setX(i + q.length);
+        this.centerNext = true;
+        return null;
+      }
+      y = (y + 1) % this.lines.length;
+      from = 0;
+    }
+    return null;
+  }
+
   selectAll() {
     this.anchor = { cy: 0, cx: 0 };
     this.cy = this.lines.length - 1;

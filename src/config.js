@@ -15,6 +15,7 @@ export const DEFAULTS = {
   sidebar: true,
   sidebarWidth: null,
   exclude: [],
+  keybindings: {}, // key -> command, or null to free the key (see keybindings.js)
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   scrollback: 5000,
   colors: {},
@@ -51,6 +52,10 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
 
   // Folder and file names to hide from the explorer and the open-file search.
   "exclude": ["dist", "build"],
+
+  // Your own key bindings: key -> command, or null to free a key. F1, then
+  // "Help: List all key bindings" shows every key and command.
+  // "keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null },
 
   // Language servers for completions and errors, by language. Leave out to
   // use the defaults (Python: pyright, else pylsp), or false for none.
@@ -168,6 +173,10 @@ export function normalize(raw) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);
+  }
+  if (raw.keybindings !== undefined) {
+    if (raw.keybindings && typeof raw.keybindings === 'object' && !Array.isArray(raw.keybindings)) cfg.keybindings = raw.keybindings;
+    else warn.push('"keybindings" must be like { "ctrl+d": "editor.selectNextMatch" }');
   }
   if (raw.lsp !== undefined) {
     const ok = raw.lsp === false || (raw.lsp && typeof raw.lsp === 'object' && !Array.isArray(raw.lsp) &&
