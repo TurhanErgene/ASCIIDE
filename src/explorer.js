@@ -69,27 +69,36 @@ export class Explorer {
 
   toggle(n, open = !n.expanded) {
     if (!n.dir) return;
-    if (open && !n.children) load(n);
+    if (open) this.reload(n); // read it fresh: it may have changed since
     n.expanded = open;
     this.rebuild();
   }
 
+  // Re-read one folder, keeping the state (open, loaded) of entries that stay.
+  reload(n) {
+    if (!n.children) return load(n);
+    const old = new Map(n.children.map((c) => [c.name, c]));
+    load(n);
+    n.children = n.children.map((c) => {
+      const o = old.get(c.name);
+      return o && o.dir === c.dir ? Object.assign(o, { depth: c.depth, error: c.error }) : c;
+    });
+  }
+
+  // Re-read every open folder. Returns true when what is shown changed.
   refresh() {
     const keepPath = this.selected?.path;
+    const before = this.rows.map((r) => r.path + (r.error || '')).join('\n');
     const again = (n) => {
-      if (!n.dir || !n.children) return;
-      const old = new Map(n.children.map((c) => [c.name, c]));
-      load(n);
-      n.children = n.children.map((c) => {
-        const o = old.get(c.name);
-        return o && o.dir === c.dir ? Object.assign(o, { depth: c.depth }) : c;
-      });
-      for (const c of n.children) if (c.expanded) again(c);
+      if (!n.dir || !n.expanded) return;
+      this.reload(n);
+      for (const c of n.children) again(c);
     };
     again(this.root);
     this.rebuild();
     const i = this.rows.findIndex((r) => r.path === keepPath);
     if (i >= 0) this.sel = i;
+    return this.rows.map((r) => r.path + (r.error || '')).join('\n') !== before;
   }
 
   // Expand the folders leading to p and select it.
