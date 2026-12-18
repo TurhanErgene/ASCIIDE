@@ -1,13 +1,15 @@
 {
-  "name": "ase",
+  "name": "asciide",
   "version": "0.1.0",
-  "description": "ASE - Advanced SSH Environment: a keyboard-only, ASCII, VSCode-like workbench that runs inside any terminal",
+  "description": "Asciide: an IDE drawn in ASCII - a VS Code-like workbench that runs inside any terminal",
   "type": "module",
   "bin": {
-    "ase": "bin/ase.js"
+    "asciide": "bin/asciide.js",
+    "acd": "bin/asciide.js",
+    "ase": "bin/asciide.js"
   },
   "scripts": {
-    "start": "node bin/ase.js",
+    "start": "node bin/asciide.js",
     "test": "node --test test/input.test.js test/editor.test.js test/features.test.js test/app.test.js",
     "e2e": "node test/drive.mjs tour && node test/drive.mjs keys && node test/drive.mjs persist"
   },

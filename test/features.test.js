@@ -180,7 +180,7 @@ test('key test sorts keys into arrived, changed and missing', () => {
   feed('\x14'); // Ctrl+Shift+T arrives as plain Ctrl+T
   feed('x'); // Ctrl+Shift+E arrives as something else
   const r = t.report();
-  assert.match(r, /Reach ASE \(8\): Alt\+T  Alt\+W  Alt\+O/);
+  assert.match(r, /Reach Asciide \(8\): Alt\+T  Alt\+W  Alt\+O/);
   assert.match(r, /Never arrive \(1\)[^\n]*\n  Alt\+E/);
   assert.match(r, /Arrive without Shift \(1\)[^\n]*\n  Ctrl\+Shift\+T -> Ctrl\+T/);
   assert.match(r, /different key \(1\):\n  Ctrl\+Shift\+E -> X/);

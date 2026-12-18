@@ -1,30 +1,32 @@
-# ASE - Advanced SSH Environment
+# Asciide - an IDE drawn in ASCII
 
 A VS Code-style workbench that lives entirely inside a terminal: file
 explorer, editor windows, and up to 9 real shells, drawn in plain ASCII and
-driven only from the keyboard. Run it on any box you can SSH into.
+driven from the keyboard (the mouse works too). Run it on any box you can SSH into.
 
 ```
- ASE  Advanced SSH Environment                                               you@server  ~/code/ASE
-+-[EXPLORER]-------- E ++-[WELCOME]--------------------------------------------------------- W 1-9 +
-|v ASE/                ||                                                                          |
-|  > bin/              ||                             _     ____   _____                           |
-|  > node_modules/     ||                            / \   / ___| | ____|                          |
-|  > src/              ||                           / _ \  \___ \ |  _|                            |
-|  > test/             ||                          / ___ \  ___) || |___                           |
-|    .gitignore        ||                         /_/   \_\|____/ |_____|                          |
-|    package-lock.json ||                                                                          |
-|    package.json      ||      Ctrl+Shift+T 1-9  terminals  n new  x close  m max  h hide          |
-|    README.md         ||      Ctrl+Shift+W 1-9  windows    x close  < > cycle                     |
-|                      ||      Ctrl+Shift+E      explorer   arrows move, Enter opens               |
-|                      ||      Ctrl+Shift+P      commands   type to filter                         |
-|                      ||      Ctrl+Shift+Q      quit                                              |
+ ASCIIDE  An IDE drawn in ASCII                                          you@server  ~/code/asciide
++-[EXPLORER]->---- E G ++-[WELCOME]--------------------------------------------------------- W 1-9 +
+|v asciide/            ||                 _     ____    ____  ___  ___  ____   _____               |
+|  > bin/              ||                / \   / ___|  / ___||_ _||_ _||  _ \ | ____|              |
+|  > src/              ||               / _ \  \___ \ | |     | |  | | | | | ||  _|                |
+|  > test/             ||              / ___ \  ___) || |___  | |  | | | |_| || |___               |
+|    package.json      ||             /_/   \_\|____/  \____||___||___||____/ |_____|              |
+|    README.md         ||                                                                          |
+|                      ||         Alt+T 1-9  terminals  n new  s split  m max  h hide              |
+|                      ||         Alt+W 1-9  windows    x close  s split  < > cycle                |
+|                      ||         Alt+E      explorer   a new  r rename  d delete                  |
+|                      ||         Alt+O      open file  fuzzy search by name                       |
+|                      ||         Alt+F      search     in every file, F4 next result              |
+|                      ||         Alt+G      git        diff, stage, commit                        |
+|                      ||         Alt+P      commands   type to filter                             |
+|                      ||         Alt+Q      quit                                                  |
 |                      ||                                                                          |
-|                      ||            Alt+<key> works too, wherever Ctrl+Shift is taken             |
+|                      || Ctrl+Shift+<key> works too where the terminal app does not use it itself |
 |                      ||                                                                          |
 |                      |+--------------------------------------------------------------------------+
 |                      |+=[1:powershell]==================================================== T 1-9 +
-|                      ||PS C:\Users\you\Desktop\ASE>                                              |
+|                      ||PS C:\Users\you\asciide>                                                  |
 |                      ||                                                                          |
 |                      ||                                                                          |
 |                      ||                                                                          |
@@ -32,10 +34,11 @@ driven only from the keyboard. Run it on any box you can SSH into.
 |                      ||                                                                          |
 |                      ||                                                                          |
 |                      ||                                                                          |
-|                      ||                                                                          |
-|                      ||                                                                          |
+|Enter open  a new     ||                                                                          |
+|r rename  d delete    ||                                                                          |
+|y path  R refresh     ||                                                                          |
 +----------------------++==========================================================================+
- TERMINAL 1  powershell                        kbd:legacy  Alt+ T term W win E files P cmds Q quit
+ TERMINAL 1  powershell                                                                 Alt+TWEFGPQ 
 ```
 
 ## Run it
@@ -44,25 +47,25 @@ Needs Node.js 18+.
 
 ```sh
 npm install
-npm link        # once: puts an `ase` command on your PATH (follows code changes)
+npm link        # once: puts an `acd` command on your PATH (follows code changes)
 ```
 
 Then, from any folder, like `code .`:
 
 ```sh
-ase .           # open this folder (or go back to its running session)
-ase ~/project   # open another folder
-ase notes.md    # open a file in its folder
-ase keys        # check which of ASE's keys this terminal lets through
+acd .           # open this folder (or go back to its running session)
+acd ~/project   # open another folder
+acd notes.md    # open a file in its folder
+acd keys        # check which of Asciide's keys this terminal lets through
 ```
 
 Each folder gets its own session, even when two folders share a name.
-Running `ase` inside one of ASE's own shells is refused (it would nest).
+Running `acd` inside one of Asciide's own shells is refused (it would nest).
 
 On a server: copy the folder over (without `node_modules`), then
 `npm install` there. The PTY library ships prebuilt binaries for Linux,
 macOS and Windows (x64 and arm64), so no compiler is needed. Start it with
-`ssh -t you@server ase ~/project`.
+`ssh -t you@server acd ~/project`.
 
 ## Keys
 
@@ -120,7 +123,7 @@ Two things get in the way of Ctrl+Shift+T inside a terminal:
 1. **Your terminal app may keep it.** Windows Terminal, GNOME Terminal,
    kitty and most others use Ctrl+Shift+T for "new tab" and Ctrl+Shift+W
    for "close tab/pane". Over SSH, closing the pane ends your session. Alt+T
-   and Alt+W always reach ASE. To use Ctrl+Shift instead, unbind the keys
+   and Alt+W always reach Asciide. To use Ctrl+Shift instead, unbind the keys
    in your terminal. In Windows Terminal, add this to `settings.json`:
 
    ```json
@@ -132,7 +135,7 @@ Two things get in the way of Ctrl+Shift+T inside a terminal:
    ```
 
 2. **Classic terminals can't tell Ctrl+Shift+T from Ctrl+T.** Both send the
-   same byte. ASE asks the terminal for the
+   same byte. Asciide asks the terminal for the
    [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/)
    on startup (kitty, WezTerm, foot, Ghostty, recent iTerm2 and others support
    it). The status bar shows `kbd:kitty` when it is on: then Ctrl+Shift+T is
@@ -163,7 +166,7 @@ selection. `"mouse": false` turns it off.
 
 Type two letters of a word and a list opens: words from the open files and
 the language's keywords. Up/Down pick, Tab or Enter accept, Esc closes,
-Alt+/ asks for it. With a language server installed on the machine ASE
+Alt+/ asks for it. With a language server installed on the machine Asciide
 runs on, its suggestions and errors come too (E / W in the gutter, the
 message in the status bar):
 
@@ -180,15 +183,15 @@ highlighted, and use verible-verilog-ls or svls when installed. Pick or turn off
 
 | Variable | Effect |
 | --- | --- |
-| `ASE_SHELL` | shell for new terminals (default `$SHELL`, or PowerShell on Windows) |
+| `ASCIIDE_SHELL` | shell for new terminals (default `$SHELL`, or PowerShell on Windows) |
 | `NO_COLOR` | draw without colour (focus still shows as `=` borders) |
-| `ASE_KEYLOG=file` | append every key ASE receives to `file`, to debug what your terminal sends |
+| `ASCIIDE_KEYLOG=file` | append every key Asciide receives to `file`, to debug what your terminal sends |
 
 ## Develop
 
 ```sh
 npm test            # parser, editor and chord-logic tests
-npm run e2e         # runs ASE inside a pseudo-terminal and types at it
+npm run e2e         # runs Asciide inside a pseudo-terminal and types at it
 node test/drive.mjs look 120 40    # print one screen at a given size
 SHOT_DIR=out node test/drive.mjs shots && python tools/shot.py out/1-start.json out/1-start.png
 ```

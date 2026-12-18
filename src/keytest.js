@@ -1,14 +1,14 @@
-// `ase keys`: asks for every key ASE uses, one at a time, and reports which
+// `acd keys`: asks for every key Asciide uses, one at a time, and reports which
 // ones reach it unchanged, which arrive as something else, and which never
 // arrive (taken by the terminal app, or not sent at all). Run it in a new
-// terminal app before relying on ASE there.
+// terminal app before relying on Asciide there.
 import { createInputParser, keyLabel } from './input.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
 const is = (name, { ctrl = false, alt = false, shift = false } = {}) => (k) =>
   k.name === name && !!k.ctrl === ctrl && !!k.alt === alt && !!k.shift === shift;
 
-// [label, test, what ASE uses it for, risky]
+// [label, test, what Asciide uses it for, risky]
 // Risky keys commonly close a tab or the whole app; they come last.
 const ctrlShift = (l, use) => [`Ctrl+Shift+${l.toUpperCase()}`, is(l, { ctrl: true, shift: true }), use];
 export const STEPS = [
@@ -35,7 +35,7 @@ export const STEPS = [
   ['Ctrl+A', is('a', { ctrl: true }), 'select all'],
   ['Ctrl+C', is('c', { ctrl: true }), 'copy / stop a program'],
   ['Ctrl+X', is('x', { ctrl: true }), 'cut'],
-  ['Ctrl+V', is('v', { ctrl: true }), 'paste ASE\'s clipboard'],
+  ['Ctrl+V', is('v', { ctrl: true }), 'paste Asciide\'s clipboard'],
   ['Ctrl+R', is('r', { ctrl: true }), 'regex in search / shell history'],
   ['Shift+Right', is('right', { shift: true }), 'select'],
   ['Shift+Down', is('down', { shift: true }), 'select lines'],
@@ -103,9 +103,9 @@ export class KeyTest {
     const legacy = by('legacy');
     const other = by('other');
     const none = by('none');
-    const lines = [`ASE key test: ${this.results.length} of ${this.steps.length} keys tried`, ''];
-    lines.push(`Reach ASE (${ok.length}): ${ok.map((r) => r.label).join('  ') || '-'}`);
-    if (legacy.length) lines.push('', `Arrive without Shift (${legacy.length}), so ASE sees Ctrl+letter:`, ...legacy.map((r) => `  ${r.label} -> ${r.got}`));
+    const lines = [`Asciide key test: ${this.results.length} of ${this.steps.length} keys tried`, ''];
+    lines.push(`Reach Asciide (${ok.length}): ${ok.map((r) => r.label).join('  ') || '-'}`);
+    if (legacy.length) lines.push('', `Arrive without Shift (${legacy.length}), so Asciide sees Ctrl+letter:`, ...legacy.map((r) => `  ${r.label} -> ${r.got}`));
     if (other.length) lines.push('', `Arrive as a different key (${other.length}):`, ...other.map((r) => `  ${r.label} -> ${r.got}   (${r.use})`));
     if (none.length) lines.push('', `Never arrive (${none.length}), taken by the terminal app or not sent:`, ...none.map((r) => `  ${r.label}   (${r.use})`));
     return lines.join('\n') + '\n';
@@ -114,7 +114,7 @@ export class KeyTest {
   render(cols, rows) {
     const out = [];
     const w = Math.max(40, Math.min(cols, 100));
-    out.push(` ASE key test${`step ${Math.min(this.i + 1, this.steps.length)} of ${this.steps.length}`.padStart(w - 14)}`);
+    out.push(` Asciide key test${`step ${Math.min(this.i + 1, this.steps.length)} of ${this.steps.length}`.padStart(w - 14)}`);
     out.push('');
     if (!this.done) {
       const [label, , use, risky] = this.steps[this.i];

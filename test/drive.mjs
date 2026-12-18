@@ -1,4 +1,4 @@
-// End-to-end driver: runs ASE inside a pseudo-terminal, plays keystrokes and
+// End-to-end driver: runs Asciide inside a pseudo-terminal, plays keystrokes and
 // prints what the screen looks like. Usage:
 //   node test/drive.mjs [scenario] [cols] [rows]
 // Scenarios live at the bottom of this file.
@@ -18,11 +18,11 @@ let term;
 let proc;
 let exited = null;
 
-// Start ASE in a fresh pseudo-terminal (a new "window" for the user).
+// Start Asciide in a fresh pseudo-terminal (a new "window" for the user).
 function launch(args) {
   term = new xterm.Terminal({ cols, rows, allowProposedApi: true });
   exited = null;
-  const p = pty.spawn(process.execPath, [path.join(root, 'bin', 'ase.js'), ...args], {
+  const p = pty.spawn(process.execPath, [path.join(root, 'bin', 'asciide.js'), ...args], {
     name: 'xterm-256color',
     cols,
     rows,
@@ -38,7 +38,7 @@ function launch(args) {
   proc = p;
 }
 const SESSION = `e2e-${process.pid}`;
-if (scenarioName !== 'persist') launch(['--no-server', process.env.ASE_DIR || root]);
+if (scenarioName !== 'persist') launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -108,10 +108,10 @@ const scenarios = {
     await sleep(4000);
     snap('start: terminal 1 focused, welcome in the editor');
     expect('terminal 1 tab shown', (t) => /\[1:\w+\]/.test(t));
-    expect('welcome art shown', (t) => t.includes('/_/   \\_\\|____/ |_____|'));
+    expect('welcome art shown', (t) => t.includes('\\____||___||___||____/ |_____|'));
 
-    await type('echo hello-from-ase\r', 2000);
-    expect('shell ran a command', (t) => /^\|hello-from-ase/m.test(t) || t.includes('\nhello-from-ase') || /\|hello-from-ase/.test(t));
+    await type('echo hello-from-acd\r', 2000);
+    expect('shell ran a command', (t) => /^\|hello-from-acd/m.test(t) || t.includes('\nhello-from-acd') || /\|hello-from-acd/.test(t));
 
     await send(keys.ctrlT, 300);
     snap('Ctrl+T pressed in a shell: listening for a digit');
@@ -153,7 +153,7 @@ const scenarios = {
     await send(keys.altQ, 300);
     snap('Alt+Q asks to quit');
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async keys() {
@@ -166,7 +166,7 @@ const scenarios = {
     await send('\x1b[A', 400); // history recall through the arrow key
     expect('Up arrow recalls history', (t) => (t.match(/echo abc/g) || []).length >= 2);
     await send('\x03', 600);
-    expect('Ctrl+C reaches the shell, ASE keeps running', () => !exited);
+    expect('Ctrl+C reaches the shell, Asciide keeps running', () => !exited);
     proc.resize(80, 24);
     term.resize(80, 24);
     rows = 24;
@@ -183,7 +183,7 @@ const scenarios = {
     expect('narrow explorer visible', (t) => t.includes('EXPLORER'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async kitty() {
@@ -204,10 +204,10 @@ const scenarios = {
   },
 
   async verilog() {
-    // Opens $ASE_FILE (a .v file) and dumps the screen to $SHOT_DIR/verilog.json.
+    // Opens $ASCIIDE_FILE (a .v file) and dumps the screen to $SHOT_DIR/verilog.json.
     await sleep(4000);
     await send('\x1bo', 500);
-    await type(path.basename(process.env.ASE_FILE), 800);
+    await type(path.basename(process.env.ASCIIDE_FILE), 800);
     await send(keys.enter, 1500);
     await send('\x02', 600); // Ctrl+B: hide the sidebar
     dump(path.join(process.env.SHOT_DIR || '.', 'verilog.json'));
@@ -293,7 +293,7 @@ const scenarios = {
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '5-split.json'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async search() {
@@ -307,7 +307,7 @@ const scenarios = {
     expect('Enter opens the file at the match', (t) => t.includes('[1:app.js]') && t.includes('splitRects'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async copy() {
@@ -328,7 +328,7 @@ const scenarios = {
     expect('and leaves copy mode', (t) => !t.includes('COPY MODE'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async git() {
@@ -343,7 +343,7 @@ const scenarios = {
     expect('diff window opened', (t) => /\[\d:diff /.test(t) || t.includes('nothing to commit'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('ASE exited cleanly', () => exited && exited.exitCode === 0);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async look() {

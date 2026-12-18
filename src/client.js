@@ -10,7 +10,7 @@ import { LEAVE_SCREEN, connect, logPath, readMessages, send, sessionInfo, sessio
 // session server (starting one if needed) and relays keys and screen.
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'ase.js');
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'asciide.js');
 
 function startServer(name, cwd) {
   const log = fs.openSync(logPath(name), 'a');
@@ -30,7 +30,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   let created = false;
   if (!sock) {
     if (!cwd) {
-      process.stderr.write(`ase: no session named "${name}". Running sessions: ${sessionNames().join(', ') || 'none'}\n`);
+      process.stderr.write(`acd: no session named "${name}". Running sessions: ${sessionNames().join(', ') || 'none'}\n`);
       process.exit(1);
     }
     startServer(name, cwd);
@@ -40,7 +40,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
       sock = await connect(name);
     }
     if (!sock) {
-      process.stderr.write(`ase: the session server did not start; see ${logPath(name)}\n`);
+      process.stderr.write(`acd: the session server did not start; see ${logPath(name)}\n`);
       process.exit(1);
     }
   }
@@ -69,7 +69,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
       /* not a TTY any more */
     }
     const msg = {
-      detached: `[detached from session "${name}" - run "ase" again (or "ase attach ${name}") to come back]`,
+      detached: `[detached from session "${name}" - run "acd" again (or "acd attach ${name}") to come back]`,
       stolen: `[session "${name}" was attached from another terminal]`,
       quit: null,
       killed: `[session "${name}" was ended]`,
@@ -84,7 +84,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
 
 export async function list() {
   const names = sessionNames();
-  if (!names.length) return void process.stdout.write('no ASE sessions running\n');
+  if (!names.length) return void process.stdout.write('no Asciide sessions running\n');
   const rows = [];
   for (const n of names) {
     const i = await sessionInfo(n);
@@ -95,7 +95,7 @@ export async function list() {
     if (i.dirty) bits.push(`${i.dirty} unsaved`);
     rows.push([n, i.attached ? 'attached' : 'detached', age, bits.join(', '), i.cwd]);
   }
-  if (!rows.length) return void process.stdout.write('no ASE sessions running\n');
+  if (!rows.length) return void process.stdout.write('no Asciide sessions running\n');
   const w = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c].length)));
   for (const r of rows) process.stdout.write(r.map((v, c) => (c < 4 ? v.padEnd(w[c]) : v)).join('   ') + '\n');
 }
@@ -103,7 +103,7 @@ export async function list() {
 export async function kill(name) {
   const s = await connect(name);
   if (!s) {
-    process.stderr.write(`ase: no session named "${name}"\n`);
+    process.stderr.write(`acd: no session named "${name}"\n`);
     process.exit(1);
   }
   send(s, { t: 'kill' });

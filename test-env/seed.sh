@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds ~/demo: a small project in a few languages, as a git repository
-# with some work in progress, so every ASE feature has something to show.
+# with some work in progress, so every Asciide feature has something to show.
 set -e
 cd ~
 git config --global user.name "Test User"
-git config --global user.email "tester@ase.test"
+git config --global user.email "tester@asciide.test"
 git config --global init.defaultBranch main
 
 mkdir -p demo/src demo/scripts demo/config demo/notes demo/web
@@ -13,7 +13,7 @@ cd demo
 cat > README.md <<'EOF'
 # Demo shop
 
-A pretend project to try ASE on. Nothing here runs for real.
+A pretend project to try Asciide on. Nothing here runs for real.
 
 - `src/` - the API (JavaScript) and a report job (Python)
 - `scripts/` - deploy helpers

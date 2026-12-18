@@ -9,7 +9,7 @@ import { sockPath, readMessages, send, connect } from './session.js';
 
 export async function runServer(name, cwd) {
   const started = Date.now();
-  process.env.ASE_SESSION = name; // shells started here know which session they are in
+  process.env.ASCIIDE_SESSION = name; // shells started here know which session they are in
   const app = new App({ cwd, input: null, output: null });
   let client = null;
   let server = null;

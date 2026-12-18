@@ -5,6 +5,7 @@ import { Screen } from './screen.js';
 import { createInputParser, encodeForPty, keyLabel } from './input.js';
 import { T, setColors } from './theme.js';
 import { box, inner, tabs } from './ui.js';
+import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
 import { winMouseInput } from './winconsole.js';
@@ -69,15 +70,16 @@ const WIN_KEYS = {
 };
 
 const ART = [
-  '    _     ____   _____ ',
-  '   / \\   / ___| | ____|',
-  '  / _ \\  \\___ \\ |  _|  ',
-  ' / ___ \\  ___) || |___ ',
-  '/_/   \\_\\|____/ |_____|',
+  '    _     ____    ____  ___  ___  ____   _____ ',
+  '   / \\   / ___|  / ___||_ _||_ _||  _ \\ | ____|',
+  '  / _ \\  \\___ \\ | |     | |  | | | | | ||  _|  ',
+  ' / ___ \\  ___) || |___  | |  | | | |_| || |___ ',
+  '/_/   \\_\\|____/  \\____||___||___||____/ |_____|',
 ];
-const TAGLINE = 'A d v a n c e d   S S H   E n v i r o n m e n t';
+const SHORT_TAG = 'An IDE drawn in ASCII';
+const TAGLINE = 'A n   I D E   d r a w n   i n   A S C I I';
 
-const HELP = `ASE ${VERSION} - keyboard reference
+const HELP = `Asciide ${VERSION} - keyboard reference
 ==================================
 
 Global keys: Alt+<key> (works in every terminal), or Ctrl+Shift+<key>
@@ -129,7 +131,7 @@ Completion
   {search}              search in every file; F4 / Shift+F4 step through results
   {git}              git: changed files, diffs, stage, commit (press again to go back)
   {palette}              command palette
-  {detach}              detach: leave everything running, come back with "ase"
+  {detach}              detach: leave everything running, come back with "acd"
   {quit}              quit ({quit} again or y to confirm)
   Esc            cancel a pending {terminal} / {window}
 
@@ -174,11 +176,11 @@ Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
   Ctrl+Shift+T and Ctrl+Shift+W for their own tabs, and terminals built on
   xterm.js (VS Code, browser and app-embedded terminals) send nothing at all
-  for Ctrl+Shift+<letter>, so ASE never sees them. Use Alt+<key>, or unbind
-  those keys in your terminal's settings. "ase keys" shows which of ASE's
+  for Ctrl+Shift+<letter>, so Asciide never sees them. Use Alt+<key>, or unbind
+  those keys in your terminal's settings. "acd keys" shows which of Asciide's
   keys a terminal lets through.
   Without the kitty keyboard protocol a terminal sends the same byte for
-  Ctrl+T and Ctrl+Shift+T. In a shell ASE then waits for a digit after
+  Ctrl+T and Ctrl+Shift+T. In a shell Asciide then waits for a digit after
   Ctrl+T / Ctrl+W, and passes any other key on to the shell with it.
 `;
 
@@ -220,7 +222,7 @@ export class App {
     this.onExit = null; // replaces process.exit (the session server uses it)
     this.scr = new Screen((s) => this.output.write(s));
     this.explorer = new Explorer(cwd);
-    // Follow changes made outside ASE (another program, the shell): re-read
+    // Follow changes made outside Asciide (another program, the shell): re-read
     // the open folders every 2 s while the explorer is on screen.
     this.watchTimer = setInterval(() => this.safe(() => this.autoRefresh()), 2000);
     this.watchTimer.unref?.();
@@ -262,7 +264,7 @@ export class App {
     this.prefix = {};
     const msg = this.applyConfig(loadConfig(), true);
     if (msg) this.flash(msg);
-    this.keylog = process.env.ASE_KEYLOG || null; // debug: append every parsed key to this file
+    this.keylog = env('_KEYLOG') || null; // debug: append every parsed key to this file
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -328,7 +330,7 @@ export class App {
   }
 
   detach() {
-    if (!this.session) return this.flash('! ASE runs without a session here (--no-server), so there is nothing to detach from');
+    if (!this.session) return this.flash('! Asciide runs without a session here (--no-server), so there is nothing to detach from');
     this.session.detach();
   }
 
@@ -391,7 +393,7 @@ export class App {
     this.exiting = true;
     for (const t of this.terms) t?.kill();
     this.restore();
-    process.stderr.write(`ase crashed: ${e?.stack || e}\n`);
+    process.stderr.write(`acd crashed: ${e?.stack || e}\n`);
     (this.onExit || process.exit)(1);
   }
 
@@ -511,7 +513,7 @@ export class App {
     const P = 'Alt+';
     const rows = [];
     const add = (key, what) => rows.push(`  ${key.padEnd(22)} ${what}`);
-    rows.push('ASE keys', '========', '', 'Global (change the letters with "keys" in the settings file)');
+    rows.push('Asciide keys', '============', '', 'Global (change the letters with "keys" in the settings file)');
     for (const [l, what] of Object.entries(this.prefix).sort((x, y) => x[1].localeCompare(y[1]))) {
       add(`${P}${l.toUpperCase()}${what === 'terminal' || what === 'window' ? ' then 1-9' : ''}`, what);
     }
@@ -812,7 +814,7 @@ export class App {
   // The language server for a document's language, started on first use;
   // null when none is installed (or the settings turn it off).
   lspFor(d) {
-    if (!d?.file || !d.lang || d.readOnly || this.cfg?.lsp === false || process.env.ASE_NO_LSP === '1') return null;
+    if (!d?.file || !d.lang || d.readOnly || this.cfg?.lsp === false || env('_NO_LSP') === '1') return null;
     const id = d.lang.id;
     let c = this.lsps.get(id);
     if (c === undefined) {
@@ -1133,7 +1135,7 @@ export class App {
     this.selectWindow(slot);
   }
 
-  // Open a file from the command line ("ase notes.txt"), in the editor.
+  // Open a file from the command line ("acd notes.txt"), in the editor.
   openPath(p) {
     this.openFile(p);
     if (this.curDoc()?.file === p) {
@@ -1319,7 +1321,7 @@ export class App {
     this.textIn = { ...opts, line: new LineInput(opts.value || '') };
   }
 
-  // Copy to ASE's clipboard and, via OSC 52, to the clipboard of the
+  // Copy to Asciide's clipboard and, via OSC 52, to the clipboard of the
   // computer running the terminal (works over SSH where the terminal allows it).
   setClipboard(text, line = false) {
     this.clip = { text, line };
@@ -1629,7 +1631,7 @@ export class App {
     if (dirty) parts.push(`${dirty} unsaved window${dirty > 1 ? 's' : ''}`);
     if (shells) parts.push(`${shells} shell${shells > 1 ? 's' : ''}`);
     const det = this.session ? '   d detach (keep running)' : '';
-    this.ask(`Quit ASE${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes${det}   n no`, (k) => {
+    this.ask(`Quit Asciide${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes${det}   n no`, (k) => {
       if (k.name === 'y' || this.matchPrefix(k)?.what === 'quit') {
         this.exit(0);
         return true;
@@ -1685,8 +1687,8 @@ export class App {
       { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
-      { label: 'ASE: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
-      { label: 'ASE: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },
+      { label: 'Asciide: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
+      { label: 'Asciide: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },
     ];
   }
 
@@ -1769,7 +1771,7 @@ export class App {
     const W = scr.cols;
     const H = scr.rows;
     if (W < 40 || H < 12) {
-      scr.text(0, 0, truncate(`ASE needs at least 40x12 (now ${W}x${H})`, W), T.error);
+      scr.text(0, 0, truncate(`Asciide needs at least 40x12 (now ${W}x${H})`, W), T.error);
       return scr.flush(null);
     }
     this.fixFocus();
@@ -1798,8 +1800,8 @@ export class App {
   drawTitle(W) {
     const s = this.scr;
     s.fill(0, 0, W, 1, ' ', T.bar);
-    let x = s.text(0, 0, ' ASE ', T.brand);
-    x += s.text(x, 0, ' Advanced SSH Environment', T.bar);
+    let x = s.text(0, 0, ' ASCIIDE ', T.brand);
+    x += s.text(x, 0, ` ${SHORT_TAG}`, T.bar);
     if (this.session && W > 60) x += s.text(x + 2, 0, `[${this.session.name}]`, T.barKey) + 2;
     if (Date.now() - this.branch.at > 3000) this.branch = { at: Date.now(), name: gitBranch(this.cwd) };
     const git = this.branch.name ? `  git:${this.branch.name}` : '';
@@ -1895,12 +1897,12 @@ export class App {
       [cs('palette'), '', 'commands', 'type to filter'],
       [cs('quit'), '', 'quit', ''],
     ];
-    if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "ase" brings it back']);
+    if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "acd" brings it back']);
     const footer = 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
     const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
     const wide = r.w >= keyW + 51;
     const rowW = (wide ? 49 : 20) + keyW;
-    const showArt = r.h >= ART.length + rows.length + 3 && r.w >= 26;
+    const showArt = r.h >= ART.length + rows.length + 3 && r.w >= ART[0].length + 2;
     const showTag = showArt && r.h >= ART.length + rows.length + 6;
     const total = (showArt ? ART.length + 1 : 0) + (showTag ? 2 : 0) + rows.length + 2;
     let y = r.y + Math.max(0, Math.floor((r.h - total) / 2));
@@ -1910,7 +1912,7 @@ export class App {
       y++;
     }
     if (showTag) {
-      const tag = r.w >= TAGLINE.length + 2 ? TAGLINE : 'Advanced SSH Environment';
+      const tag = r.w >= TAGLINE.length + 2 ? TAGLINE : SHORT_TAG;
       s.text(center(tag.length), y++, tag, T.text);
       y++;
     }
@@ -2025,13 +2027,13 @@ export class App {
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = 'Alt+';
     const k = (w) => K(this.key(w));
-    // An error under the cursor needs the room more than the key hints do.
-    const focusLong = this.focus === 'editor' && this.curDoc()?.diags.get(this.curDoc().cy) ? null : this.focusHints(P, k);
+    const note = this.note && this.note.until > Date.now() ? this.note : null;
+    // A message, or an error under the cursor, needs the room more than key hints.
+    const focusLong = note || this.focus === 'editor' && this.curDoc()?.diags.get(this.curDoc().cy) ? null : this.focusHints(P, k);
     const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
     const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
-    const note = this.note && this.note.until > Date.now() ? this.note : null;
     const text = note ? note.text : this.context();
     const need = strWidth(text) + 2;
     if (focusLong && W - x > this.hintWidth(long) + Math.min(need, 12)) {

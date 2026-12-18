@@ -1,5 +1,5 @@
 // Smoke test of the test box: connects over real SSH (like a user would),
-// drives ASE with keystrokes and checks the screen. Run after up.ps1:
+// drives Asciide with keystrokes and checks the screen. Run after up.ps1:
 //   node test-env/check.mjs            (SHOT_DIR=folder to save screen dumps)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +18,7 @@ let term;
 let proc;
 let exited = null;
 
-function connect(remote = 'ase ~/demo') {
+function connect(remote = 'acd ~/demo') {
   term = new xterm.Terminal({ cols, rows, allowProposedApi: true });
   exited = null;
   const args = ['-tt', '-p', '2222', '-i', key, '-o', 'IdentitiesOnly=yes', '-o', `UserKnownHostsFile=${known}`,
@@ -80,12 +80,12 @@ const type = async (s, wait = 300) => {
 };
 
 // Start clean: no session left from an earlier run.
-connect('ase kill demo; true');
+connect('acd kill demo; true');
 await sleep(2500);
 
 connect();
 await sleep(4000);
-expect('ASE opens over SSH with the demo project', (t) => t.includes('[demo]') && t.includes('src/'));
+expect('Asciide opens over SSH with the demo project', (t) => t.includes('[demo]') && t.includes('src/'));
 expect('the first terminal is a Linux bash shell', (t) => /\[1:bash\]/.test(t));
 await type('echo hello-from-linux; uname -s\r', 1500);
 expect('commands run in the remote shell', (t) => t.includes('hello-from-linux') && t.includes('Linux'));
@@ -130,9 +130,9 @@ expect('reconnecting brings the session back', (t) => t.includes('hello-from-lin
 
 proc.kill(); // the connection dies without a goodbye
 await sleep(1500);
-connect('ase ls');
+connect('acd ls');
 await sleep(2500);
-expect('ase ls shows the session still running', (t) => /demo\s+detached/.test(t));
+expect('acd ls shows the session still running', (t) => /demo\s+detached/.test(t));
 
 connect();
 await sleep(3000);

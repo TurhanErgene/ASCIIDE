@@ -1,35 +1,36 @@
+import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const USAGE = `ASE - Advanced SSH Environment
+const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
 
-  ase .                 open this folder (like "code ."), or go back to
+  acd .                 open this folder (like "code ."), or go back to
                         the session already running for it
-  ase FOLDER | FILE     open a folder, or a file in its folder
-  ase -s NAME [folder]  use session NAME instead of the folder's name
-  ase ls                list running sessions
-  ase attach [NAME]     go back to a session
-  ase kill NAME         end a session (closes its shells)
-  ase keys              check which of ASE's keys this terminal lets through
-  ase --no-server       run in this terminal only; nothing survives it
-  ase --help | --version
+  acd FOLDER | FILE     open a folder, or a file in its folder
+  acd -s NAME [folder]  use session NAME instead of the folder's name
+  acd ls                list running sessions
+  acd attach [NAME]     go back to a session
+  acd kill NAME         end a session (closes its shells)
+  acd keys              check which of Asciide's keys this terminal lets through
+  acd --no-server       run in this terminal only; nothing survives it
+  acd --help | --version
 
 A session keeps running when you detach (Alt+D) or when the connection
 drops, so shells and unsaved files are still there when you come back.
 
-Inside ASE everything is keyboard driven:
+Inside Asciide everything is keyboard driven:
   Alt+T then 1-9   terminals      Alt+E  explorer    Alt+F  search
   Alt+W then 1-9   windows        Alt+O  open file   Alt+G  git
   Alt+P            commands       Alt+D  detach      Alt+Q  quit
   Ctrl+Shift+<key> works the same where the terminal sends it.
 
 Environment:
-  ASE_SHELL      shell to start in terminals (default: $SHELL, or PowerShell on Windows)
-  ASE_NO_SERVER  set to 1 to always run like --no-server
+  ASCIIDE_SHELL      shell to start in terminals (default: $SHELL, or PowerShell on Windows)
+  ASCIIDE_NO_SERVER  set to 1 to always run like --no-server
   NO_COLOR       draw without colour
 `;
 
-// The folder to open, and a file to open in it ("ase notes.txt" opens the
+// The folder to open, and a file to open in it ("acd notes.txt" opens the
 // current folder when the file is inside it, else the file's own folder).
 function targetArg(args) {
   const arg = args.find((a) => !a.startsWith('-'));
@@ -39,7 +40,7 @@ function targetArg(args) {
   try {
     st = fs.statSync(p);
   } catch {
-    process.stderr.write(`ase: no such file or folder: ${p}\n`);
+    process.stderr.write(`acd: no such file or folder: ${p}\n`);
     process.exit(1);
   }
   if (st.isDirectory()) return { cwd: p, open: null };
@@ -61,21 +62,21 @@ export async function sessionFor(cwd, { cleanName, sessionInfo }) {
   return base;
 }
 
-// Running ASE inside one of its own shells would show ASE inside ASE, with
+// Running Asciide inside one of its own shells would show Asciide inside Asciide, with
 // the outer one catching every Alt key.
-function notInsideASE() {
-  if (process.env.ASE !== '1') return;
-  const s = process.env.ASE_SESSION;
+function notInsideItself() {
+  if (env('') !== '1') return;
+  const s = env('_SESSION');
   process.stderr.write(
-    `ase: this shell is already inside ASE${s ? ` (session "${s}")` : ''}.\n` +
-      `  Open files here with Alt+O or the explorer (Alt+E), or detach (Alt+D) and run ase from a normal terminal.\n`,
+    `acd: this shell is already inside Asciide${s ? ` (session "${s}")` : ''}.\n` +
+      `  Open files here with Alt+O or the explorer (Alt+E), or detach (Alt+D) and run acd from a normal terminal.\n`,
   );
   process.exit(1);
 }
 
 function needTTY() {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stderr.write('ase: needs an interactive terminal (over SSH use: ssh -t host ase)\n');
+    process.stderr.write('acd: needs an interactive terminal (over SSH use: ssh -t host acd)\n');
     process.exit(1);
   }
 }
@@ -84,10 +85,10 @@ export async function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) return void process.stdout.write(USAGE);
   if (argv.includes('--version') || argv.includes('-v')) {
     const { VERSION } = await import('./app.js');
-    return void process.stdout.write(`ase ${VERSION}\n`);
+    return void process.stdout.write(`acd ${VERSION}\n`);
   }
   if (argv[0] === '--server') {
-    process.title = `ase-server ${argv[1]}`;
+    process.title = `asciide-server ${argv[1]}`;
     const { runServer } = await import('./server.js');
     return runServer(argv[1], argv[2]);
   }
@@ -100,17 +101,17 @@ export async function main(argv) {
     return (await import('./keytest.js')).runKeyTest();
   }
   if (cmd === 'kill') {
-    if (!argv[1]) return void process.stderr.write('ase: which session? usage: ase kill NAME (see ase ls)\n');
+    if (!argv[1]) return void process.stderr.write('acd: which session? usage: acd kill NAME (see acd ls)\n');
     return (await client()).kill(cleanName(argv[1]));
   }
   if (cmd === 'attach' || cmd === 'a') {
     needTTY();
-    notInsideASE();
+    notInsideItself();
     let name = argv[1];
     if (!name) {
       const names = sessionNames();
       if (names.length !== 1) {
-        process.stderr.write(names.length ? `ase: several sessions run, pick one: ${names.join(', ')}\n` : 'ase: no sessions running\n');
+        process.stderr.write(names.length ? `acd: several sessions run, pick one: ${names.join(', ')}\n` : 'acd: no sessions running\n');
         process.exit(1);
       }
       name = names[0];
@@ -119,13 +120,13 @@ export async function main(argv) {
   }
 
   needTTY();
-  notInsideASE();
+  notInsideItself();
   const sIdx = argv.findIndex((a) => a === '-s' || a === '--session');
   const named = sIdx >= 0 ? argv[sIdx + 1] : null;
   const rest = argv.filter((a, i) => i !== sIdx && i !== sIdx + 1 || sIdx < 0);
   const { cwd, open } = targetArg(rest);
-  const noServer = rest.includes('--no-server') || process.env.ASE_NO_SERVER === '1';
-  process.title = 'ase';
+  const noServer = rest.includes('--no-server') || env('_NO_SERVER') === '1';
+  process.title = 'acd';
   if (noServer) {
     const { App } = await import('./app.js');
     const app = new App({ cwd });

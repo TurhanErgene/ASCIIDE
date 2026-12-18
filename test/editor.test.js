@@ -48,7 +48,7 @@ test('tabs expand to 4-column stops', () => {
 });
 
 test('paste keeps lines and CRLF files round-trip', () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ase-')), 'f.txt');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-')), 'f.txt');
   fs.writeFileSync(file, 'one\r\ntwo\r\n');
   const d = Doc.load(file);
   d.handleKey({ ...k('paste'), text: 'A\nB\n' }, 20);

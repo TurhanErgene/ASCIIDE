@@ -1,6 +1,6 @@
 // A small Language Server Protocol client: the same completion and error
 // engines VS Code uses (pyright or pylsp for Python, and others), spoken to
-// over stdin/stdout. Only what ASE shows: completions and diagnostics.
+// over stdin/stdout. Only what Asciide shows: completions and diagnostics.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';

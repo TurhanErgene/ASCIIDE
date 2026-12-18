@@ -11,8 +11,8 @@ import { inner } from '../src/ui.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Never read the real user's settings in tests.
-process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
-process.env.ASE_NO_LSP = '1'; // no real language servers in tests
+process.env.ASCIIDE_CONFIG = path.join(os.tmpdir(), `asciide-test-${process.pid}-none.json`);
+process.env.ASCIIDE_NO_LSP = '1'; // no real language servers in tests
 const key = (s) => parseOne(s, true).key;
 
 function fakeTerm(label) {
@@ -223,7 +223,7 @@ test('every UI state renders without throwing, at any size', () => {
 const typeText = (app, s) => [...s].forEach((c) => app.onKey(key(c)));
 
 test('explorer: add a file, rename it, delete it', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-ws-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-ws-'));
   const app = makeApp('legacy', dir);
   press(app, '\x1be', 'a');
   assert.ok(app.textIn, 'name prompt open');
@@ -311,7 +311,7 @@ test('editor split shows two windows side by side', () => {
   const shown = [app.winIdx, app.panes.editor.other].sort();
   assert.deepEqual(shown, [0, 1], 'both windows visible');
   const text = screenText(app);
-  assert.match(text, /"name": "ase"/, 'package.json drawn');
+  assert.match(text, /"name": "asciide"/, 'package.json drawn');
   assert.match(text, /keyboard reference/, 'help drawn next to it');
   const before = app.winIdx;
   press(app, '\x1bw', 'o');
@@ -342,8 +342,8 @@ test('terminal split starts a second shell beside the first', () => {
 });
 
 test('settings: remapped keys, live reload on save', () => {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ase-cfg-')), 'config.json');
-  process.env.ASE_CONFIG = file;
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-cfg-')), 'config.json');
+  process.env.ASCIIDE_CONFIG = file;
   try {
     const app = makeApp('legacy');
     press(app, '\x1bp');
@@ -368,7 +368,7 @@ test('settings: remapped keys, live reload on save', () => {
     assert.match(app.note.text, /line 3/);
     assert.equal(app.prefix.y, 'terminal');
   } finally {
-    process.env.ASE_CONFIG = path.join(os.tmpdir(), `ase-test-${process.pid}-none.json`);
+    process.env.ASCIIDE_CONFIG = path.join(os.tmpdir(), `asciide-test-${process.pid}-none.json`);
   }
 });
 
@@ -381,7 +381,7 @@ const waitFor = async (pred, ms = 4000) => {
 };
 
 test('search in files: live results, Enter opens the match, F4 steps on', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-search-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-search-'));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'alpha\n  the needle one\n');
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'sub', 'b.js'), 'x\ny\nconst needle = 2;\n');
@@ -480,10 +480,10 @@ test('git status parsing: branch, staged, changed, renames, untracked', () => {
 });
 
 test('git view: diff, stage, commit from the keyboard', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-git-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-git-'));
   const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
   g('init', '-q', '-b', 'main');
-  g('config', 'user.name', 'ASE Test');
+  g('config', 'user.name', 'Asciide Test');
   g('config', 'user.email', 'test@example.invalid');
   g('config', 'commit.gpgsign', 'false');
   fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n');
@@ -534,11 +534,11 @@ test('Ctrl+L repaints every cell', () => {
   press(app, '\x0c');
   const all = writes.join('');
   assert.ok(all.includes('\x1b[2J'), 'clears the screen');
-  assert.ok(all.includes('ASE'), 'and draws everything again');
+  assert.ok(all.includes('ASCIIDE'), 'and draws everything again');
 });
 
 test('word completion: suggests words from open files, Tab accepts, Esc closes', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-comp-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-comp-'));
   fs.writeFileSync(path.join(dir, 'a.py'), 'def calculate_total(items):\n    return sum(items)\n\n');
   const app = makeApp('legacy', dir);
   app.openFile(path.join(dir, 'a.py'));
@@ -586,7 +586,7 @@ test('split terminals: Ctrl+PgDn and Alt+Right reach the other half; Alt+Arrows 
 });
 
 test('VS Code editing keys: move, copy, delete lines, comment, select next match', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-edit-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-edit-'));
   fs.writeFileSync(path.join(dir, 'a.py'), 'one\ntwo\nthree\none\n');
   const app = makeApp('legacy', dir);
   app.openFile(path.join(dir, 'a.py'));
@@ -654,7 +654,7 @@ test('mouse: click focuses panes, drag in a split terminal copies only that term
 });
 
 test('mouse: click places the editor cursor, drag selects', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-mouse-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-mouse-'));
   fs.writeFileSync(path.join(dir, 'a.txt'), 'hello world\nsecond line\n');
   const app = makeApp('legacy', dir);
   app.openFile(path.join(dir, 'a.txt'));
@@ -669,8 +669,8 @@ test('mouse: click places the editor cursor, drag selects', () => {
   assert.equal(d.selText(), 'line');
 });
 
-test('the explorer picks up files added or moved outside ASE', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-watch-'));
+test('the explorer picks up files added or moved outside Asciide', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-watch-'));
   fs.mkdirSync(path.join(dir, 'xor'));
   fs.writeFileSync(path.join(dir, 'xor.v'), 'module x; endmodule\n');
   const app = makeApp('legacy', dir);

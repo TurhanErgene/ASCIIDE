@@ -34,10 +34,10 @@ export function cleanName(s) {
 // Private folder for the Unix sockets (only this user may enter it).
 export function sessionDir() {
   const dir = WIN
-    ? path.join(os.tmpdir(), `ase-${userName()}`)
+    ? path.join(os.tmpdir(), `asciide-${userName()}`)
     : process.env.XDG_RUNTIME_DIR
-      ? path.join(process.env.XDG_RUNTIME_DIR, 'ase')
-      : path.join(os.tmpdir(), `ase-${process.getuid()}`);
+      ? path.join(process.env.XDG_RUNTIME_DIR, 'asciide')
+      : path.join(os.tmpdir(), `asciide-${process.getuid()}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!WIN) {
     const st = fs.statSync(dir);
@@ -48,7 +48,7 @@ export function sessionDir() {
   return dir;
 }
 
-const PIPE_PREFIX = () => `ase-${userName()}-`;
+const PIPE_PREFIX = () => `asciide-${userName()}-`;
 
 export function sockPath(name) {
   return WIN ? `\\\\.\\pipe\\${PIPE_PREFIX()}${name}` : path.join(sessionDir(), `${name}.sock`);

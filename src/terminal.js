@@ -1,3 +1,4 @@
+import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import xterm from '@xterm/headless';
@@ -16,7 +17,7 @@ async function loadPty() {
       /* try the next one */
     }
   }
-  throw new Error('no PTY library found: run `npm install` in the ASE folder');
+  throw new Error('no PTY library found: run `npm install` in the Asciide folder');
 }
 const pty = await loadPty();
 
@@ -32,7 +33,7 @@ function onPath(exe) {
 export const termPrefs = { shell: null, scrollback: 5000 };
 
 export function defaultShell() {
-  const want = process.env.ASE_SHELL || termPrefs.shell;
+  const want = env('_SHELL') || termPrefs.shell;
   if (want) {
     const [file, ...args] = Array.isArray(want) ? want : want.split(' ').filter(Boolean);
     return { file, args };
@@ -79,7 +80,7 @@ export class TermSession {
       cols,
       rows,
       cwd,
-      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'ASE', ASE: '1' },
+      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', ASCIIDE: '1' },
     });
     this.proc.onData((d) => this.term.write(d, onUpdate));
     this.term.onData((d) => this.send(d)); // replies to the program's queries (cursor position etc.)

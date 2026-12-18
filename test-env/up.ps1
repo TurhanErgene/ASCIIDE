@@ -1,5 +1,5 @@
-# Build and start the ASE test box (a Linux container with an SSH server).
-# Run it again after changing ASE's code: it rebuilds with the new code.
+# Build and start the Asciide test box (a Linux container with an SSH server).
+# Run it again after changing Asciide's code: it rebuilds with the new code.
 # Native tools write progress to stderr, so check exit codes instead of using -ErrorAction Stop.
 $here = $PSScriptRoot
 $root = Split-Path $here
@@ -9,7 +9,7 @@ $key = Join-Path $keys 'id_ase'
 # 1. A test-only SSH key (never leaves this folder; no passphrase).
 if (-not (Test-Path $key)) {
     New-Item -ItemType Directory -Force $keys | Out-Null
-    Start-Process ssh-keygen -ArgumentList "-q -t ed25519 -N `"`" -C ase-test -f `"$key`"" -Wait -NoNewWindow
+    Start-Process ssh-keygen -ArgumentList "-q -t ed25519 -N `"`" -C asciide-test -f `"$key`"" -Wait -NoNewWindow
 }
 
 # 2. Docker must be running.
@@ -26,16 +26,16 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 3. Build with the current code and (re)start the box on 127.0.0.1:2222 only.
-docker build -t ase-test -f (Join-Path $here 'Dockerfile') $root
+docker build -t asciide-test -f (Join-Path $here 'Dockerfile') $root
 if ($LASTEXITCODE -ne 0) { throw 'docker build failed' }
-docker rm -f ase-test *> $null
-docker run -d --name ase-test --hostname ase-box -p 127.0.0.1:2222:22 ase-test | Out-Null
+docker rm -f asciide-test ase-test *> $null  # ase-test: its name before the rename
+docker run -d --name asciide-test --hostname asciide-box -p 127.0.0.1:2222:22 asciide-test | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'docker run failed' }
 
 # A rebuilt box has a new host key: forget the old one (our own file only).
 Remove-Item (Join-Path $keys 'known_hosts') -ErrorAction SilentlyContinue
 
 Write-Host ''
-Write-Host 'ASE test box is running. Connect with:'
-Write-Host "  powershell -File `"$(Join-Path $here 'connect.ps1')`"          (straight into ASE)"
+Write-Host 'Asciide test box is running. Connect with:'
+Write-Host "  powershell -File `"$(Join-Path $here 'connect.ps1')`"          (straight into Asciide)"
 Write-Host "  powershell -File `"$(Join-Path $here 'connect.ps1')`" -Shell   (plain shell)"

@@ -1,10 +1,11 @@
+import { env } from './env.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { COLOR_NAMES } from './theme.js';
 
-// User settings: ~/.config/ase/config.json (or $XDG_CONFIG_HOME, or
-// $ASE_CONFIG). JSON with // comments and trailing commas allowed.
+// User settings: ~/.config/asciide/config.json (or $XDG_CONFIG_HOME, or
+// $ASCIIDE_CONFIG). JSON with // comments and trailing commas allowed.
 
 export const DEFAULTS = {
   shell: null,
@@ -22,11 +23,11 @@ export const DEFAULTS = {
   colors: {},
 };
 
-export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away.
+export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right away.
 // Lines starting with // are comments; delete what you do not need.
 {
   // Shell for new terminals: "bash", "zsh -l", or a list like ["pwsh", "-NoLogo"].
-  // null = $SHELL (PowerShell on Windows). The ASE_SHELL variable wins over this.
+  // null = $SHELL (PowerShell on Windows). The ASCIIDE_SHELL variable wins over this.
   "shell": null,
 
   // Letters for the global keys, pressed with Alt or Ctrl+Shift.
@@ -48,7 +49,7 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
 
   // Layout
   "panelHeight": 0.4,   // terminal panel share of the height, 0.15 to 0.85
-  "sidebar": true,      // show the explorer when ASE starts
+  "sidebar": true,      // show the explorer when Asciide starts
   "sidebarWidth": null, // columns, or null for automatic
 
   // Folder and file names to hide from the explorer and the open-file search.
@@ -80,9 +81,12 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
 `;
 
 export function configPath() {
-  if (process.env.ASE_CONFIG) return path.resolve(process.env.ASE_CONFIG);
+  if (env('_CONFIG')) return path.resolve(env('_CONFIG'));
   const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  return path.join(base, 'ase', 'config.json');
+  const file = path.join(base, 'asciide', 'config.json');
+  // Settings written before the rename (ASE) keep working until there are new ones.
+  const old = path.join(base, 'ase', 'config.json');
+  return !fs.existsSync(file) && fs.existsSync(old) ? old : file;
 }
 
 // Blank out comments and trailing commas (keeping every position, so a

@@ -1,10 +1,10 @@
 
-  ASE test box (Debian, throwaway). Try:
+  Asciide test box (Debian, throwaway). Try:
 
-    ase ~/demo        open the demo project (or come back to it)
-    ase ls            list running ASE sessions
-    ase --help        all commands
+    acd ~/demo        open the demo project (or come back to it)
+    acd ls            list running Asciide sessions
+    acd --help        all commands
 
-  Inside ASE: Alt+D detaches, then exit and reconnect - your shells and
+  Inside Asciide: Alt+D detaches, then exit and reconnect - your shells and
   unsaved files are still there. Alt+Q quits for real.
 
