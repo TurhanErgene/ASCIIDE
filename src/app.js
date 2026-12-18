@@ -1026,8 +1026,20 @@ export class App {
     if (!t) return this.flash('no terminal to close');
     this.terms[this.termIdx] = null;
     t.dispose();
-    this.flash(`terminal ${this.termIdx + 1} closed`);
+    const i = this.termIdx;
+    this.flash(`terminal ${i + 1} closed`);
     this.pickTerminal();
+    this.compactTerms(i);
+  }
+
+  // Close the gap a closed terminal left: 3 becomes 2, and so on.
+  compactTerms(i) {
+    if (this.terms[i]) return;
+    this.terms.splice(i, 1);
+    this.terms.push(null);
+    if (this.termIdx > i) this.termIdx--;
+    const sp = this.panes.term;
+    if (sp && sp.other > i) sp.other--;
   }
 
   onTermExit(s, code) {
@@ -1038,6 +1050,7 @@ export class App {
     this.flash(`terminal ${i + 1} exited${code ? ` with code ${code}` : ''}`);
     if (i === this.panes.term?.other) this.panes.term = null;
     if (i === this.termIdx) this.pickTerminal();
+    this.compactTerms(i);
     this.requestRender();
   }
 

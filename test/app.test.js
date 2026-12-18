@@ -684,3 +684,18 @@ test('the explorer picks up files added or moved outside ASE', () => {
   assert.ok(!names.includes('xor.v'));
   clearInterval(app.watchTimer);
 });
+
+test('closing terminal 2 makes terminal 3 the new terminal 2', () => {
+  const app = makeApp('legacy');
+  app.terms[2] = fakeTerm('three');
+  const three = app.terms[2];
+  app.termIdx = 1;
+  app.closeTerminal();
+  assert.equal(app.terms[1], three, 'three moved into slot 2');
+  assert.equal(app.terms[2], null);
+  assert.ok(app.curTerm(), 'a terminal is still focused');
+  app.termIdx = 1;
+  app.onTermExit(app.terms[0], 0);
+  assert.equal(app.terms[0], three, 'a shell that exits closes its gap too');
+  assert.equal(app.curTerm(), three, 'focus follows it to its new number');
+});
