@@ -143,6 +143,22 @@ Two things get in the way of Ctrl+Shift+T inside a terminal:
      to the shell with them, so Ctrl+W still deletes a word in bash (it lands
      when you type the next key).
 
+## Editing keys, your own bindings, the mouse
+
+VS Code's editing keys work in files: Alt+Up/Down move lines,
+Alt+Shift+Up/Down copy them, Ctrl+Shift+K deletes, Ctrl+/ comments,
+Ctrl+D selects the word and then its next match. F1, then "Help: List all
+key bindings" lists every key and command; change them in the settings:
+
+```jsonc
+"keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null }
+```
+
+The mouse works too: click to focus and place the cursor, drag to select
+(a drag in a terminal copies only that terminal's text, not the sidebar
+next to it), wheel to scroll. Shift+drag gives your terminal app's own
+selection. `"mouse": false` turns it off.
+
 ## Completion
 
 Type two letters of a word and a list opens: words from the open files and

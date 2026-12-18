@@ -6,7 +6,8 @@ import { createInputParser, encodeForPty, keyLabel } from './input.js';
 import { T, setColors } from './theme.js';
 import { box, inner, tabs } from './ui.js';
 import { Explorer } from './explorer.js';
-import { Doc, editorPrefs } from './editor.js';
+import { Doc, editorPrefs, visCol } from './editor.js';
+import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
 import { configPath, ensureConfigFile, loadConfig } from './config.js';
 import { setHidden } from './explorer.js';
@@ -21,7 +22,7 @@ import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js'
 import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
-import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
+import { ENTER_SCREEN, LEAVE_SCREEN, MOUSE_OFF, MOUSE_ON } from './session.js';
 
 export const VERSION = '0.2.0';
 const SLOTS = 9;
@@ -88,8 +89,22 @@ VS Code keys
   Ctrl+PgUp/PgDn previous / next window (in a terminal: previous / next terminal)
   Ctrl+P         open a file by name          F1        command palette
   Ctrl+L         redraw the whole screen (if it ever looks broken)
-  Alt+Arrows     move to the area in that direction: sidebar, editor,
-                 terminal, or the other half of a split
+  Alt+Left/Right move to the area in that direction: sidebar, editor,
+                 terminal, or the other half of a split (Alt+Up/Down too,
+                 outside the editor)
+
+Editing (VS Code keys)
+  Alt+Up/Down        move line(s)          Alt+Shift+Up/Down  copy line(s)
+  Ctrl+Shift+K       delete line(s)        Ctrl+/             comment / uncomment
+  Ctrl+D             select word, then its next match
+  F1 > "Help: List all key bindings" shows every key; change any of them
+  with "keybindings" in the settings file.
+
+Mouse
+  Click to focus a pane, place the cursor or open a file. Drag to select:
+  in a terminal the selection stays inside that terminal and is copied when
+  you let go. Wheel scrolls. Shift+drag uses your terminal app's own
+  selection. "mouse": false in the settings turns this off.
 
 Completion
   Typing 2 letters of a word lists matches: words from the open files and
@@ -251,6 +266,7 @@ export class App {
   // Run in this process, drawing straight to our own terminal.
   start() {
     this.input.setRawMode(true);
+    if (this.cfg?.mouse !== false) winMouseInput();
     this.input.setEncoding('utf8');
     this.input.on('data', (d) => this.feed(d));
     this.input.resume();
@@ -280,7 +296,7 @@ export class App {
     this.output = out;
     this.attached = true;
     this.chord = null;
-    out.write(ENTER_SCREEN);
+    out.write(ENTER_SCREEN + (this.cfg?.mouse === false ? '' : MOUSE_ON));
     this.kbd = 'detecting';
     this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
@@ -374,6 +390,7 @@ export class App {
       fs.appendFileSync(this.keylog, JSON.stringify({ name, ctrl, alt, shift, legacy, enhanced, raw, kbd: this.kbd }) + '\n');
     }
     if (k.response) return this.onResponse(k);
+    if (k.name === 'mouse') return this.onMouse(k.mouse);
     if (this.textIn) {
       const ti = this.textIn;
       if (!ti.onKey?.(k)) {
@@ -648,6 +665,130 @@ export class App {
       if (f === 'terminal' && !this.panelMax) return this.focusEditor();
     } else if (dir === 'down') {
       if (f === 'editor' || f === 'explorer') return this.focusTerminal();
+    }
+  }
+
+  // ---------------------------------------------------------------- mouse
+
+  // Which pane is under screen cell (x, y): { kind, rect (inner), idx, other }.
+  paneAt(x, y) {
+    const L = this.layout();
+    const inside = (r) => r && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    if (inside(L.side)) return { kind: 'side', rect: inner(L.side) };
+    for (const [kind, r, sp, min, idx] of [['editor', L.editor, this.panes.editor, ED_MIN, this.winIdx], ['term', L.panel, this.panes.term, TERM_MIN, this.termIdx]]) {
+      if (!inside(r)) continue;
+      const { cur, other } = splitRects(r, sp, min);
+      if (inside(other)) return { kind, rect: inner(other), idx: sp.other, other: true };
+      return { kind, rect: inner(cur), idx };
+    }
+    return null;
+  }
+
+  onMouse(m) {
+    if (this.textIn || this.prompt || this.searchOpen || this.palette) return;
+    if (m.wheel) return this.mouseWheel(m);
+    if (m.button !== 0 && !m.release) return; // left button only
+    const drag = this.drag;
+    if (m.release) {
+      this.drag = null;
+      if (drag?.kind === 'term' && this.copy?.anchor) {
+        const text = this.copy.selectedText();
+        this.copy = null;
+        if (text) {
+          this.setClipboard(text);
+          this.flash(`copied ${text.length} characters from terminal ${this.termIdx + 1}`);
+        }
+      }
+      return;
+    }
+    if (m.move) return drag ? this.mouseDrag(drag, m) : undefined;
+    const p = this.paneAt(m.x, m.y);
+    if (!p) return;
+    const row = m.y - p.rect.y;
+    const col = m.x - p.rect.x;
+    if (p.kind === 'side') {
+      this.sidebar = true;
+      this.setFocus('explorer');
+      if (this.sideView === 'git' || row < 0) return;
+      const i = this.explorer.top + row;
+      const n = this.explorer.rows[i];
+      if (!n || row >= this.explorer.pageH) return;
+      this.explorer.sel = i;
+      if (n.dir) {
+        if (n !== this.explorer.root) this.explorer.toggle(n);
+      } else this.openFile(n.path);
+      return;
+    }
+    if (p.kind === 'editor') {
+      if (p.other) this.otherEditorPane();
+      else this.focusEditor();
+      const d = this.curDoc();
+      if (!d || row < 0 || row >= p.rect.h) return;
+      this.drag = { kind: 'editor', rect: p.rect };
+      this.mouseToDoc(d, p.rect, m, m.shift);
+      return;
+    }
+    if (p.other) this.otherTermPane();
+    else this.focusTerminal();
+    const t = this.curTerm();
+    if (!t || row < 0 || row >= p.rect.h) return;
+    this.copy = null;
+    this.drag = { kind: 'term', rect: p.rect, start: { x: Math.min(col, t.cols - 1), y: t.viewTop + row } };
+  }
+
+  // Place the cursor at the mouse in a file window (extend = keep the anchor).
+  mouseToDoc(d, r, m, extend) {
+    const gw = String(d.lines.length).length + 4;
+    const ln = Math.max(0, Math.min(d.lines.length - 1, d.top + m.y - r.y));
+    const want = Math.max(0, m.x - r.x - gw + d.scrollX);
+    const line = d.lines[ln];
+    let i = 0;
+    while (i < line.length && visCol(line, i + 1) <= want) i++;
+    if (extend && !d.anchor) d.anchor = { cy: d.cy, cx: d.cx };
+    if (!extend) d.anchor = null;
+    d.cy = ln;
+    d.setX(i);
+  }
+
+  mouseDrag(drag, m) {
+    const r = drag.rect;
+    if (drag.kind === 'editor') {
+      const d = this.curDoc();
+      if (!d) return;
+      if (!d.anchor) d.anchor = { cy: d.cy, cx: d.cx };
+      this.mouseToDoc(d, r, { x: m.x, y: Math.max(r.y - 1, Math.min(r.y + r.h, m.y)) }, true);
+      if (d.anchor.cy === d.cy && d.anchor.cx === d.cx) d.anchor = null;
+      return;
+    }
+    const t = this.curTerm();
+    if (!t) return;
+    if (!this.copy) {
+      this.copy = new CopyMode(t);
+      this.copy.anchor = { ...drag.start };
+    }
+    const c = this.copy;
+    c.x = Math.max(0, Math.min(t.cols - 1, m.x - r.x));
+    c.y = Math.max(0, Math.min(c.last, c.top + m.y - r.y)); // past the edge: scrolls
+  }
+
+  mouseWheel(m) {
+    const p = this.paneAt(m.x, m.y);
+    if (!p) return;
+    const n = 3 * m.wheel;
+    if (p.kind === 'side') {
+      if (this.sideView !== 'git') this.explorer.sel = Math.max(0, Math.min(this.explorer.rows.length - 1, this.explorer.sel + n));
+    } else if (p.kind === 'editor') {
+      const d = p.other ? this.wins[p.idx] : this.curDoc();
+      if (!d) return;
+      d.top = Math.max(0, Math.min(d.lines.length - 1, d.top + n));
+      d.cy = Math.max(d.top, Math.min(d.top + p.rect.h - 1, d.lines.length - 1, d.cy));
+      d.setX(Math.min(d.cx, d.line().length));
+      d.anchor = null;
+    } else {
+      const t = this.terms[p.idx];
+      if (!t) return;
+      if (this.copy?.t === t) this.copy.y = Math.max(0, Math.min(this.copy.last, this.copy.y + n));
+      else t.scrollLines(n);
     }
   }
 
@@ -1054,6 +1195,7 @@ export class App {
     setHidden(cfg.exclude);
     setSkipped(cfg.exclude);
     this.panelRatio = cfg.panelHeight;
+    if (this.attached) this.output?.write(cfg.mouse === false ? MOUSE_OFF : MOUSE_ON);
     if (first) this.sidebar = cfg.sidebar;
     else {
       this.explorer.refresh();

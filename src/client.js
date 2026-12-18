@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
+import { winMouseInput } from './winconsole.js';
 import { LEAVE_SCREEN, connect, logPath, readMessages, send, sessionInfo, sessionNames } from './session.js';
 
 // The foreground half of a session: connects this terminal to a background
@@ -47,6 +49,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   const stdout = process.stdout;
   let reason = null;
   stdin.setRawMode(true);
+  if (loadConfig().cfg?.mouse !== false) winMouseInput();
   stdin.setEncoding('utf8');
   stdin.on('data', (d) => send(sock, { t: 'in', d }));
   stdin.resume();

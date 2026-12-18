@@ -93,6 +93,12 @@ function parseCSI(s, force) {
   const code = s.charCodeAt(i);
   if (code < 0x40 || code > 0x7e) return { len: 2, key: key('[', { alt: true, raw: '\x1b[' }) };
   const raw = s.slice(0, i + 1);
+  // SGR mouse report: ESC [ < button ; x ; y  M (press / move) or m (release)
+  if (s[2] === '<' && (s[i] === 'M' || s[i] === 'm')) {
+    const [b, x, y] = s.slice(3, i).split(';').map(Number);
+    const mouse = { x: x - 1, y: y - 1, button: b & 3, shift: !!(b & 4), alt: !!(b & 8), ctrl: !!(b & 16), move: !!(b & 32), wheel: b & 64 ? (b & 1 ? 1 : -1) : 0, release: s[i] === 'm' };
+    return { len: i + 1, key: key('mouse', { raw, mouse }) };
+  }
   return { len: i + 1, key: decodeCSI(s.slice(2, i), s[i], raw) };
 }
 

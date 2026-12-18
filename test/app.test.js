@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseOne } from '../src/input.js';
 import { App } from '../src/app.js';
+import { inner } from '../src/ui.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Never read the real user's settings in tests.
@@ -36,6 +37,17 @@ function fakeTerm(label) {
       return { x: 2, y: 0 };
     },
     dispose() {},
+    // copy mode / mouse selection
+    cols: 40,
+    rows: 10,
+    viewTop: 0,
+    lineCount: 1,
+    lineText(y, from = 0, to = undefined) {
+      return y === 0 ? `$ ${label} output`.slice(from, to) : '';
+    },
+    isWrapped: () => false,
+    cursorPos: () => ({ x: 2, y: 0 }),
+    scrollLines() {},
   };
 }
 
@@ -613,4 +625,46 @@ test('key bindings can be changed in the settings, and listed', () => {
   assert.ok(keys.lines.some((l) => /Alt\+T then 1-9\s+terminal/.test(l)));
   const msg = app.applyConfig({ cfg: { ...app.cfg, keybindings: { 'ctrl+e': 'nope.cmd' } } });
   assert.match(msg, /unknown command "nope.cmd"/);
+});
+
+test('mouse: click focuses panes, drag in a split terminal copies only that terminal', () => {
+  const app = makeApp('legacy');
+  app.makeTerm = () => fakeTerm('three');
+  app.toggleTermSplit();
+  const L = app.layout();
+  const ir = inner(L.panel);
+  const out = [];
+  app.output.write = (s) => out.push(s);
+  const sgr = (b, x, y, up) => `\x1b[<${b};${x + 1};${y + 1}${up ? 'm' : 'M'}`;
+  // click the sidebar, then drag across the left half of the terminal panel
+  press(app, sgr(0, 2, L.side.y + 2) + sgr(0, 2, L.side.y + 2, true));
+  assert.equal(app.focus, 'explorer');
+  const leftIdx = app.panes.term.right ? app.panes.term.other : app.termIdx;
+  press(app, sgr(0, ir.x, ir.y));
+  assert.equal(app.focus, 'terminal');
+  assert.equal(app.termIdx, leftIdx, 'clicking the left half focuses it');
+  press(app, sgr(32, ir.x + 4, ir.y));
+  assert.ok(app.copy?.anchor, 'dragging selects');
+  press(app, sgr(0, ir.x + 4, ir.y, true));
+  assert.equal(app.copy, null);
+  const osc = out.find((s) => s.startsWith('\x1b]52;c;'));
+  assert.ok(osc, 'release copies to the clipboard');
+  const text = Buffer.from(osc.slice(7, -1), 'base64').toString();
+  assert.equal(text, app.curTerm().lineText(app.curTerm().viewTop).slice(0, 5).trimEnd());
+});
+
+test('mouse: click places the editor cursor, drag selects', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-mouse-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'hello world\nsecond line\n');
+  const app = makeApp('legacy', dir);
+  app.openFile(path.join(dir, 'a.txt'));
+  app.renderNow();
+  const r = inner(app.layout().editor);
+  const gw = 1 + 4;
+  const sgr = (b, x, y, up) => `\x1b[<${b};${x + 1};${y + 1}${up ? 'm' : 'M'}`;
+  press(app, sgr(0, r.x + gw + 7, r.y + 1));
+  const d = app.curDoc();
+  assert.deepEqual([d.cy, d.cx], [1, 7]);
+  press(app, sgr(32, r.x + gw + 11, r.y + 1) + sgr(0, r.x + gw + 11, r.y + 1, true));
+  assert.equal(d.selText(), 'line');
 });

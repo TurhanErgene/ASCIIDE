@@ -11,7 +11,9 @@ import path from 'node:path';
 // alt screen, no autowrap, hide cursor, bracketed paste, kitty keyboard
 // protocol (disambiguate), then ask whether kitty mode stuck + device attrs.
 export const ENTER_SCREEN = '\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[?2004h\x1b[>1u\x1b[?u\x1b[c';
-export const LEAVE_SCREEN = '\x1b[<u\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l';
+export const MOUSE_ON = '\x1b[?1002h\x1b[?1006h';
+export const MOUSE_OFF = '\x1b[?1002l\x1b[?1006l';
+export const LEAVE_SCREEN = '\x1b[?1002l\x1b[?1006l\x1b[<u\x1b[?2004l\x1b[?7h\x1b[0m\x1b[?25h\x1b[?1049l';
 
 const WIN = process.platform === 'win32';
 

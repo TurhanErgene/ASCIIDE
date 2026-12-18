@@ -15,6 +15,7 @@ export const DEFAULTS = {
   sidebar: true,
   sidebarWidth: null,
   exclude: [],
+  mouse: true, // click, drag to select (and copy), wheel to scroll; false leaves the mouse to the terminal app
   keybindings: {}, // key -> command, or null to free the key (see keybindings.js)
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   scrollback: 5000,
@@ -52,6 +53,11 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
 
   // Folder and file names to hide from the explorer and the open-file search.
   "exclude": ["dist", "build"],
+
+  // The mouse: click to focus and place the cursor, drag to select (a drag in
+  // a terminal copies just that terminal's text), wheel to scroll. Hold Shift
+  // to use your terminal app's own selection instead. false turns it off.
+  // "mouse": true,
 
   // Your own key bindings: key -> command, or null to free a key. F1, then
   // "Help: List all key bindings" shows every key and command.
@@ -173,6 +179,10 @@ export function normalize(raw) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);
+  }
+  if (raw.mouse !== undefined) {
+    if (typeof raw.mouse === 'boolean') cfg.mouse = raw.mouse;
+    else warn.push('"mouse" must be true or false');
   }
   if (raw.keybindings !== undefined) {
     if (raw.keybindings && typeof raw.keybindings === 'object' && !Array.isArray(raw.keybindings)) cfg.keybindings = raw.keybindings;

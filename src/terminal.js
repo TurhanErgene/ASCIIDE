@@ -116,6 +116,10 @@ export class TermSession {
     this.send(this.term.modes.bracketedPasteMode ? `\x1b[200~${body}\x1b[201~` : body);
   }
 
+  scrollLines(n) {
+    this.term.scrollLines(n);
+  }
+
   scroll(pages) {
     this.term.scrollPages(pages);
   }
