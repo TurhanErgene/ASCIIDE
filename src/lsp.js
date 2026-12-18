@@ -1,0 +1,219 @@
+// A small Language Server Protocol client: the same completion and error
+// engines VS Code uses (pyright or pylsp for Python, and others), spoken to
+// over stdin/stdout. Only what ASE shows: completions and diagnostics.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+
+// Language (highlight.js id) -> servers to try, first one installed wins.
+export const DEFAULT_SERVERS = {
+  py: [['pyright-langserver', '--stdio'], ['basedpyright-langserver', '--stdio'], ['pylsp']],
+  js: [['typescript-language-server', '--stdio']],
+  c: [['clangd']],
+};
+
+const LANGUAGE_ID = { py: 'python', c: 'cpp', sh: 'shellscript', rb: 'ruby', lua: 'lua', ps: 'powershell', json: 'json', css: 'css' };
+export function languageId(lang, file) {
+  if (lang?.id === 'js') {
+    const ext = path.extname(file || '').toLowerCase();
+    return ext === '.ts' || ext === '.mts' || ext === '.cts' ? 'typescript' : ext === '.tsx' ? 'typescriptreact' : ext === '.jsx' ? 'javascriptreact' : 'javascript';
+  }
+  if (lang?.id === 'c' && /\.c$|\.h$/i.test(file || '')) return 'c';
+  return LANGUAGE_ID[lang?.id] || lang?.id || 'plaintext';
+}
+
+// LSP CompletionItemKind -> a short tag for the list.
+const KINDS = { 1: 'text', 2: 'meth', 3: 'fn', 4: 'ctor', 5: 'fld', 6: 'var', 7: 'cls', 8: 'intf', 9: 'mod', 10: 'prop', 12: 'val', 13: 'enum', 14: 'kw', 15: 'snip', 21: 'const', 22: 'strc' };
+export const kindName = (k) => KINDS[k] || '';
+
+export function findExecutable(name) {
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const e of exts) {
+      const p = path.join(dir, name + e);
+      try {
+        if (fs.statSync(p).isFile()) return p;
+      } catch {
+        /* not here */
+      }
+    }
+  }
+  return null;
+}
+
+// Reads Content-Length framed JSON messages from a stream.
+export function frameReader(onMessage) {
+  let buf = Buffer.alloc(0);
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      const end = buf.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      const m = /content-length:\s*(\d+)/i.exec(buf.subarray(0, end).toString('ascii'));
+      if (!m) {
+        buf = buf.subarray(end + 4);
+        continue;
+      }
+      const len = Number(m[1]);
+      if (buf.length < end + 4 + len) return;
+      const body = buf.subarray(end + 4, end + 4 + len).toString('utf8');
+      buf = buf.subarray(end + 4 + len);
+      try {
+        onMessage(JSON.parse(body));
+      } catch {
+        /* a broken message: skip it */
+      }
+    }
+  };
+}
+
+export const uriOf = (file) => pathToFileURL(file).href;
+export const fileOf = (uri) => {
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    return null;
+  }
+};
+
+// Character offset in UTF-16 units, which is what LSP counts.
+const utf16 = (s) => s.length;
+
+export class LspClient {
+  constructor({ cmd, args = [], root, onDiagnostics = () => {}, onExit = () => {} }) {
+    this.root = root;
+    this.onDiagnostics = onDiagnostics;
+    this.onExit = onExit;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.docs = new Map(); // uri -> { version, text }
+    this.ready = false;
+    this.queue = [];
+    this.dead = false;
+    const win = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+    this.proc = spawn(win ? `"${cmd}"` : cmd, args, { cwd: root, stdio: ['pipe', 'pipe', 'ignore'], shell: win, windowsHide: true });
+    this.proc.on('error', () => this.die());
+    this.proc.on('exit', () => this.die());
+    this.proc.stdin.on('error', () => this.die());
+    this.proc.stdout.on('data', frameReader((m) => this.onMessage(m)));
+    this.request('initialize', {
+      processId: process.pid,
+      rootUri: uriOf(root),
+      workspaceFolders: [{ uri: uriOf(root), name: path.basename(root) }],
+      capabilities: {
+        textDocument: {
+          synchronization: { didSave: true },
+          completion: { completionItem: { snippetSupport: false, documentationFormat: ['plaintext'] } },
+          publishDiagnostics: {},
+        },
+        workspace: { workspaceFolders: true, configuration: true },
+      },
+    }, true).then(() => {
+      this.ready = true;
+      this.notify('initialized', {});
+      for (const f of this.queue.splice(0)) f();
+    }, () => this.die());
+  }
+
+  die() {
+    if (this.dead) return;
+    this.dead = true;
+    for (const p of this.pending.values()) p.reject(new Error('language server stopped'));
+    this.pending.clear();
+    this.onExit();
+  }
+
+  write(msg) {
+    if (this.dead) return;
+    const body = Buffer.from(JSON.stringify({ jsonrpc: '2.0', ...msg }), 'utf8');
+    try {
+      this.proc.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
+      this.proc.stdin.write(body);
+    } catch {
+      this.die();
+    }
+  }
+
+  // Requests and notifications wait until the server is initialized.
+  whenReady(f) {
+    if (this.ready) f();
+    else this.queue.push(f);
+  }
+
+  request(method, params, now = false, timeout = 8000) {
+    return new Promise((resolve, reject) => {
+      if (this.dead) return reject(new Error('language server stopped'));
+      const id = this.nextId++;
+      const t = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`${method} timed out`));
+      }, timeout);
+      this.pending.set(id, { resolve: (v) => (clearTimeout(t), resolve(v)), reject: (e) => (clearTimeout(t), reject(e)) });
+      const go = () => this.write({ id, method, params });
+      if (now) go();
+      else this.whenReady(go);
+    });
+  }
+
+  notify(method, params) {
+    this.whenReady(() => this.write({ method, params }));
+  }
+
+  onMessage(m) {
+    if (m.id !== undefined && (m.result !== undefined || m.error) && !m.method) {
+      const p = this.pending.get(m.id);
+      if (!p) return;
+      this.pending.delete(m.id);
+      if (m.error) p.reject(new Error(m.error.message || 'error'));
+      else p.resolve(m.result);
+      return;
+    }
+    if (m.method === 'textDocument/publishDiagnostics') return this.onDiagnostics(m.params);
+    if (m.id !== undefined && m.method) {
+      // Requests from the server: answer simply so it does not wait.
+      let result = null;
+      if (m.method === 'workspace/configuration') result = (m.params?.items || []).map(() => null);
+      else if (m.method === 'workspace/workspaceFolders') result = [{ uri: uriOf(this.root), name: path.basename(this.root) }];
+      this.write({ id: m.id, result });
+    }
+  }
+
+  // Tell the server about the document's current text (open or change).
+  sync(doc, langId) {
+    if (!doc.file) return;
+    const uri = uriOf(doc.file);
+    const text = doc.lines.join('\n');
+    const known = this.docs.get(uri);
+    if (!known) {
+      this.docs.set(uri, { version: 1, text });
+      this.notify('textDocument/didOpen', { textDocument: { uri, languageId: langId, version: 1, text } });
+    } else if (known.text !== text) {
+      known.version++;
+      known.text = text;
+      this.notify('textDocument/didChange', { textDocument: { uri, version: known.version }, contentChanges: [{ text }] });
+    }
+  }
+
+  saved(doc) {
+    if (doc.file && this.docs.has(uriOf(doc.file))) this.notify('textDocument/didSave', { textDocument: { uri: uriOf(doc.file) } });
+  }
+
+  async completion(doc, line, cx) {
+    const r = await this.request('textDocument/completion', {
+      textDocument: { uri: uriOf(doc.file) },
+      position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
+    });
+    const items = Array.isArray(r) ? r : r?.items || [];
+    return items;
+  }
+
+  stop() {
+    if (this.dead) return;
+    this.request('shutdown', null, false, 1000).catch(() => {}).finally(() => {
+      this.write({ method: 'exit' });
+      setTimeout(() => this.proc.kill(), 500);
+    });
+  }
+}

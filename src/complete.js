@@ -63,7 +63,10 @@ export class Completion {
 
   setItems(items) {
     const seen = new Set();
-    this.items = items.filter((it) => !seen.has(it.label) && seen.add(it.label));
+    this.items = items.filter((it) => {
+      const key = it.insert ?? it.label;
+      return !seen.has(key) && seen.add(key);
+    });
     this.sel = Math.min(this.sel, Math.max(0, this.items.length - 1));
   }
 

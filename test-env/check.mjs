@@ -105,6 +105,22 @@ expect('search finds TODOs across files', (t) => /matches in \d+ files/.test(t) 
 dump('box-3-search');
 await send('\r', 800);
 
+await send('\x1bo', 400);
+await type('report.py', 800);
+await send('\r', 1000);
+await send('\x1b[1;5F', 200); // Ctrl+End
+await send('\r', 200);
+await type('json.du', 6000); // pyright starts on first use
+expect('Python completion from pyright: json.du -> dump, dumps (fn)', (t) => /dump\s+fn/.test(t) && /dumps\s+fn/.test(t));
+dump('box-4-complete');
+await send('\t', 400);
+expect('Tab inserts the completion', (t) => /json\.dump\s/.test(t));
+await send('\r', 200);
+await type('not_defined_x', 5000);
+expect('pyright errors show in the gutter and status bar', (t) => /\bE \s*not_defined_x/.test(t) && /error: .*not_defined_x/.test(t));
+dump('box-5-error');
+await send('\x13', 500); // save, so quitting does not ask
+
 await send('\x1bd', 1500);
 expect('Alt+D detaches and ends the SSH command', () => exited && exited.exitCode === 0);
 

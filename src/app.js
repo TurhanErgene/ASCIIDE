@@ -17,6 +17,7 @@ import { CopyMode } from './copymode.js';
 import { GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
+import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
@@ -86,6 +87,13 @@ VS Code keys
   Ctrl+PgUp/PgDn previous / next window (in a terminal: previous / next terminal)
   Ctrl+P         open a file by name          F1        command palette
   Ctrl+L         redraw the whole screen (if it ever looks broken)
+
+Completion
+  Typing 2 letters of a word lists matches: words from the open files and
+  the language's keywords, plus a language server's suggestions when one is
+  installed (Python: pyright or pylsp). Up/Down pick, Tab or Enter accept,
+  Esc closes, Alt+/ asks for it. Errors from the server show as E / W in the
+  gutter, and the message in the status bar when the cursor is on that line.
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -211,6 +219,8 @@ export class App {
     this.searchOpen = false;
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
+    this.lsps = new Map(); // language id -> LspClient, or null when none runs
+    this.lspTimer = null;
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
     this.git = new GitView(cwd);
     this.clip = null; // { text, line }
@@ -339,6 +349,7 @@ export class App {
     if (this.exiting) return;
     this.exiting = true;
     for (const t of this.terms) t?.kill();
+    for (const c of this.lsps.values()) c?.proc.kill();
     this.restore();
     (this.onExit || process.exit)(code);
   }
@@ -545,12 +556,95 @@ export class App {
     if ((k.alt && !k.ctrl && k.name === '/') || (k.ctrl && !k.alt && k.name === 'space')) return this.complete(d, true);
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
+    this.lspTouch(d, k.ctrl && k.name === 's');
     const typed = k.ch && !k.ctrl && !k.alt;
     if (typed || (this.comp && k.name === 'backspace' && !k.ctrl && !k.alt)) this.complete(d, false, typed ? k.ch : '');
     else this.comp = null;
   }
 
   // ---------------------------------------------------------------- completion
+
+  // The language server for a document's language, started on first use;
+  // null when none is installed (or the settings turn it off).
+  lspFor(d) {
+    if (!d?.file || !d.lang || d.readOnly || this.cfg?.lsp === false) return null;
+    const id = d.lang.id;
+    let c = this.lsps.get(id);
+    if (c === undefined) {
+      c = null;
+      const servers = this.cfg?.lsp?.[id] ? [this.cfg.lsp[id]] : DEFAULT_SERVERS[id] || [];
+      for (const [cmd, ...args] of servers) {
+        const exe = findExecutable(cmd);
+        if (!exe) continue;
+        c = new LspClient({
+          cmd: exe,
+          args,
+          root: this.cwd,
+          onDiagnostics: (p) => this.onDiagnostics(p),
+          onExit: () => {
+            if (this.lsps.get(id) !== c) return;
+            this.lsps.set(id, null);
+            if (!this.exiting) this.flash(`! ${cmd} stopped - completions from open files only`);
+          },
+        });
+        c.name = cmd;
+        this.flash(`${cmd} started: completions and errors for this language`);
+        break;
+      }
+      if (!c && id === 'py') this.flash('tip: pip install pyright (or python-lsp-server) for Python completions and errors');
+      this.lsps.set(id, c);
+    }
+    if (c && !c.dead) {
+      c.sync(d, languageId(d.lang, d.file));
+      return c;
+    }
+    return null;
+  }
+
+  // After an edit, tell the language server soon (so errors update).
+  lspTouch(d, saved) {
+    if (!this.lsps.get(d.lang?.id)) return;
+    clearTimeout(this.lspTimer);
+    const go = () => {
+      const c = this.lspFor(d);
+      if (c && saved) c.saved(d);
+    };
+    if (saved) return go();
+    this.lspTimer = setTimeout(() => this.safe(go), 400);
+    this.lspTimer.unref?.();
+  }
+
+  onDiagnostics({ uri, diagnostics }) {
+    const file = fileOf(uri);
+    if (!file) return;
+    const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+    for (const d of this.wins) if (d?.file && norm(d.file) === norm(file)) d.setDiagnostics(diagnostics || []);
+    this.requestRender();
+  }
+
+  // Ask the language server too; merges its items into the list when they
+  // arrive. Returns true while that is pending.
+  lspComplete(d, c, local) {
+    const s = this.lspFor(d);
+    if (!s) return false;
+    const p = c.prefix.toLowerCase();
+    s.completion(d, d.cy, d.cx).then((items) => {
+      if (this.comp !== c) return;
+      const mine = items
+        .map((it) => ({ it, insert: it.textEdit?.newText ?? it.insertText ?? it.label }))
+        .filter(({ it, insert }) => !p || (it.filterText ?? insert).toLowerCase().startsWith(p))
+        .sort((a, b) => (a.it.sortText ?? a.it.label).localeCompare(b.it.sortText ?? b.it.label))
+        .slice(0, 200)
+        .map(({ it, insert }) => ({ label: it.label, insert: insert.replace(/\$\{?\d+(:[^}]*)?\}?/g, ''), kind: kindName(it.kind) }));
+      c.setItems([...mine, ...local]);
+      if (!c.items.length) this.comp = null;
+      this.requestRender();
+    }, () => {
+      if (this.comp === c && !c.items.length) this.comp = null;
+      this.requestRender();
+    });
+    return true;
+  }
 
   // Keys while the list is open; true when used.
   compKey(k, d) {
@@ -795,6 +889,7 @@ export class App {
       return this.flash(`! cannot open ${path.basename(p)}: ${e.code || e.message}`);
     }
     this.placeDoc(doc);
+    if (this.wins.includes(doc)) this.lspFor(doc); // start the language server early, for errors
   }
 
   // How to write a global key on screen: Ctrl+Shift only where this
@@ -1608,6 +1703,8 @@ export class App {
     if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
     const d = this.curDoc();
     if (!d) return `Enter or Alt+${this.key('explorer')}: browse files    Alt+${this.key('terminal')} then 1-9: terminals`;
+    const dg = d.diags.get(d.cy);
+    if (dg) return `${dg.sev === 1 ? 'error' : dg.sev === 2 ? 'warning' : 'note'}: ${dg.msg}`;
     return `${d.file ? this.rel(d.file) : d.title}${d.dirty ? ' *' : ''}    ${d.status()}`;
   }
 
@@ -1660,7 +1757,8 @@ export class App {
     let x = s.text(0, y, badge, T.mode[this.focus]) + 1;
     const P = 'Alt+';
     const k = (w) => K(this.key(w));
-    const focusLong = this.focusHints(P, k);
+    // An error under the cursor needs the room more than the key hints do.
+    const focusLong = this.focus === 'editor' && this.curDoc()?.diags.get(this.curDoc().cy) ? null : this.focusHints(P, k);
     const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
     const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;

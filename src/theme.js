@@ -102,6 +102,9 @@ function build(c) {
     diffAdd: or(s(fg(114)), '1'),
     diffDel: or(s(fg(203)), '2'),
     diffHunk: s(fg(c.accent)),
+    diagError: s(fg(203), '1'),
+    diagWarn: s(fg(221), '1'),
+    diagInfo: s(fg(c.accent)),
 
     overlay: s(bg(c.overlay), fg(252)),
     overlayDim: s(bg(c.overlay), fg(243)),

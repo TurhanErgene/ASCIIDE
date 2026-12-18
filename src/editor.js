@@ -82,6 +82,20 @@ export class Doc {
     this.lang = readOnly ? null : detectLang(file);
     this.hlStates = [false];
     this.hlFrom = Infinity;
+    this.diags = new Map(); // line -> { sev, msg, from, to } from a language server
+  }
+
+  // Diagnostics from a language server: keep the most severe per line.
+  setDiagnostics(list) {
+    this.diags = new Map();
+    for (const g of list) {
+      const ln = g.range?.start?.line ?? 0;
+      const sev = g.severity || 1;
+      const old = this.diags.get(ln);
+      if (old && old.sev <= sev) continue;
+      const end = g.range?.end;
+      this.diags.set(ln, { sev, msg: String(g.message || '').split('\n')[0], from: g.range?.start?.character ?? 0, to: end?.line === ln ? end.character : Infinity });
+    }
   }
 
   static load(file) {
@@ -511,7 +525,11 @@ export class Doc {
         scr.text(r.x, y, ' '.repeat(digits) + '~', T.dim);
         continue;
       }
-      scr.text(r.x, y, String(ln + 1).padStart(digits + 1) + ' | ', ln === this.cy ? T.gutterCur : T.gutter);
+      const dg = this.diags.get(ln);
+      const gst = ln === this.cy ? T.gutterCur : T.gutter;
+      scr.text(r.x, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
+      if (dg) scr.text(r.x + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
+      else scr.text(r.x + digits + 2, y, '| ', gst);
       this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
     return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + this.cy - this.top } : null;
@@ -520,6 +538,7 @@ export class Doc {
   drawLine(scr, x, y, ln, tw, sel) {
     const line = this.lines[ln];
     const styles = this.lineStyles(ln);
+    const dg = this.diags.get(ln);
     // selection and search matches, as [start, end) index ranges
     let s0 = -1;
     let s1 = -1;
@@ -541,7 +560,8 @@ export class Doc {
       const ch = String.fromCodePoint(cp);
       const w = cpWidth(cp, v);
       if (v >= L + tw) break;
-      const st = i >= s0 && i < s1 ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
+      let st = i >= s0 && i < s1 ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
+      if (dg && dg.sev <= 2 && i >= dg.from && i < Math.max(dg.to, dg.from + 1)) st = st ? `${st};4` : '4';
       if (cp === 9) {
         if (st === T.selText) for (let q = 0; q < w; q++) if (v + q >= L && v + q < L + tw) scr.set(x + v + q - L, y, ' ', st);
       } else if (w > 0 && v >= L && v + w <= L + tw) {

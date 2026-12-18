@@ -13,6 +13,8 @@ RUN apt-get update \
 # ASE itself, installed like a user would: dependencies first, then the code.
 COPY package.json package-lock.json /opt/ase/
 RUN cd /opt/ase && npm ci --omit=dev --no-audit --no-fund
+# A Python language server, so completions and errors can be tried.
+RUN npm install -g pyright@1 --no-audit --no-fund
 COPY bin /opt/ase/bin
 COPY src /opt/ase/src
 RUN sed -i 's/\r$//' /opt/ase/bin/ase.js \

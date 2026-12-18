@@ -143,6 +143,22 @@ Two things get in the way of Ctrl+Shift+T inside a terminal:
      to the shell with them, so Ctrl+W still deletes a word in bash (it lands
      when you type the next key).
 
+## Completion
+
+Type two letters of a word and a list opens: words from the open files and
+the language's keywords. Up/Down pick, Tab or Enter accept, Esc closes,
+Alt+/ asks for it. With a language server installed on the machine ASE
+runs on, its suggestions and errors come too (E / W in the gutter, the
+message in the status bar):
+
+```sh
+npm install -g pyright        # Python (or: pip install python-lsp-server)
+npm install -g typescript-language-server typescript   # JavaScript / TypeScript
+```
+
+clangd is used for C/C++ when installed. Pick or turn off servers with
+`"lsp"` in the settings file.
+
 ## Settings
 
 | Variable | Effect |

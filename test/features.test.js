@@ -201,3 +201,18 @@ test('each folder gets its own session, even when two folders share a name', asy
   assert.equal(await pick('/work/c/app'), 'app-3', 'a third one gets a new number');
   assert.equal(await pick('/work/notes'), 'notes');
 });
+
+import { frameReader, languageId } from '../src/lsp.js';
+
+test('language server messages are framed by Content-Length, even split or joined', () => {
+  const got = [];
+  const feed = frameReader((m) => got.push(m));
+  const frame = (o) => { const b = Buffer.from(JSON.stringify(o)); return Buffer.concat([Buffer.from(`Content-Length: ${b.length}\r\n\r\n`), b]); };
+  const both = Buffer.concat([frame({ id: 1, result: 'ä' }), frame({ method: 'x' })]);
+  feed(both.subarray(0, 10));
+  feed(both.subarray(10, 40));
+  feed(both.subarray(40));
+  assert.deepEqual(got, [{ id: 1, result: 'ä' }, { method: 'x' }]);
+  assert.equal(languageId({ id: 'py' }, 'a.py'), 'python');
+  assert.equal(languageId({ id: 'js' }, 'a.ts'), 'typescript');
+});

@@ -15,6 +15,7 @@ export const DEFAULTS = {
   sidebar: true,
   sidebarWidth: null,
   exclude: [],
+  lsp: {}, // language id -> [command, ...args]; false turns language servers off
   scrollback: 5000,
   colors: {},
 };
@@ -50,6 +51,10 @@ export const TEMPLATE = `// ASE settings. Save (Ctrl+S) to apply them right away
 
   // Folder and file names to hide from the explorer and the open-file search.
   "exclude": ["dist", "build"],
+
+  // Language servers for completions and errors, by language. Leave out to
+  // use the defaults (Python: pyright, else pylsp), or false for none.
+  // "lsp": { "py": ["pylsp"], "js": ["typescript-language-server", "--stdio"] },
 
   // Lines each terminal keeps for Shift+PgUp.
   "scrollback": 5000,
@@ -163,6 +168,12 @@ export function normalize(raw) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);
+  }
+  if (raw.lsp !== undefined) {
+    const ok = raw.lsp === false || (raw.lsp && typeof raw.lsp === 'object' && !Array.isArray(raw.lsp) &&
+      Object.values(raw.lsp).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')));
+    if (ok) cfg.lsp = raw.lsp;
+    else warn.push('"lsp" must be false, or like { "py": ["pylsp"] }');
   }
   if (raw.exclude !== undefined) {
     if (Array.isArray(raw.exclude) && raw.exclude.every((s) => typeof s === 'string')) cfg.exclude = raw.exclude;
