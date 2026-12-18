@@ -668,3 +668,19 @@ test('mouse: click places the editor cursor, drag selects', () => {
   press(app, sgr(32, r.x + gw + 11, r.y + 1) + sgr(0, r.x + gw + 11, r.y + 1, true));
   assert.equal(d.selText(), 'line');
 });
+
+test('the explorer picks up files added or moved outside ASE', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ase-watch-'));
+  fs.mkdirSync(path.join(dir, 'xor'));
+  fs.writeFileSync(path.join(dir, 'xor.v'), 'module x; endmodule\n');
+  const app = makeApp('legacy', dir);
+  app.attached = true;
+  app.sidebar = true;
+  app.explorer.toggle(app.explorer.rows.find((r) => r.name === 'xor'), true);
+  fs.renameSync(path.join(dir, 'xor.v'), path.join(dir, 'xor', 'xor.v'));
+  app.autoRefresh();
+  const names = app.explorer.rows.map((r) => path.relative(dir, r.path).replace(/\\/g, '/'));
+  assert.ok(names.includes('xor/xor.v'), names.join(','));
+  assert.ok(!names.includes('xor.v'));
+  clearInterval(app.watchTimer);
+});

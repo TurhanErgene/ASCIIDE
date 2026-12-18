@@ -220,6 +220,10 @@ export class App {
     this.onExit = null; // replaces process.exit (the session server uses it)
     this.scr = new Screen((s) => this.output.write(s));
     this.explorer = new Explorer(cwd);
+    // Follow changes made outside ASE (another program, the shell): re-read
+    // the open folders every 2 s while the explorer is on screen.
+    this.watchTimer = setInterval(() => this.safe(() => this.autoRefresh()), 2000);
+    this.watchTimer.unref?.();
     this.terms = new Array(SLOTS).fill(null);
     this.termIdx = 0;
     this.wins = new Array(SLOTS).fill(null);
@@ -364,9 +368,18 @@ export class App {
     }
   }
 
+  autoRefresh() {
+    if (!this.attached || !this.sidebar || this.sideView === 'git' || this.textIn) return;
+    if (this.explorer.refresh()) {
+      forgetFiles();
+      this.requestRender();
+    }
+  }
+
   exit(code = 0) {
     if (this.exiting) return;
     this.exiting = true;
+    clearInterval(this.watchTimer);
     for (const t of this.terms) t?.kill();
     for (const c of this.lsps.values()) c?.proc.kill();
     this.restore();
