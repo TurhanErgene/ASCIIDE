@@ -17,7 +17,7 @@ any server you can SSH into, with VS Code-like keys.
   is still running when you come back
 - **Everything from the keyboard.** The mouse works too
 
-Tested on Windows and Linux. macOS should work but has not been tried yet.
+Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has used it there yet.
 
 ## Install
 
