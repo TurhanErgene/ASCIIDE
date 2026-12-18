@@ -181,9 +181,8 @@ Why Alt?
   for Ctrl+Shift+<letter>, so Asciide never sees them. Use Alt+<key>, or unbind
   those keys in your terminal's settings. "acd keys" shows which of Asciide's
   keys a terminal lets through.
-  Without the kitty keyboard protocol a terminal sends the same byte for
-  Ctrl+T and Ctrl+Shift+T. In a shell Asciide then waits for a digit after
-  Ctrl+T / Ctrl+W, and passes any other key on to the shell with it.
+  Ctrl+T starts the terminal keys as well. In a shell, a key that is not a
+  terminal command goes on to the shell together with the Ctrl+T.
 `;
 
 // Split rect r in two side by side when sp is set and there is room. `cur`

@@ -1,20 +1,41 @@
 {
   "name": "asciide",
-  "version": "0.1.0",
-  "description": "Asciide: an IDE drawn in ASCII - a VS Code-like workbench that runs inside any terminal",
+  "version": "0.2.0",
+  "description": "A VS Code-like IDE drawn in ASCII that runs in any terminal, locally or over SSH",
+  "keywords": [
+    "terminal",
+    "tui",
+    "ide",
+    "text-editor",
+    "ascii",
+    "ssh",
+    "lsp",
+    "git",
+    "cli"
+  ],
+  "homepage": "https://github.com/TurhanErgene/ASCIIDE#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TurhanErgene/ASCIIDE.git"
+  },
+  "bugs": "https://github.com/TurhanErgene/ASCIIDE/issues",
   "type": "module",
   "bin": {
     "asciide": "bin/asciide.js",
     "acd": "bin/asciide.js",
     "ase": "bin/asciide.js"
   },
+  "files": [
+    "bin",
+    "src"
+  ],
   "scripts": {
     "start": "node bin/asciide.js",
     "test": "node --test test/input.test.js test/editor.test.js test/features.test.js test/app.test.js",
     "e2e": "node test/drive.mjs tour && node test/drive.mjs keys && node test/drive.mjs persist"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "license": "MIT",
   "dependencies": {

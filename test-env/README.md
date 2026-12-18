@@ -12,7 +12,7 @@ Needs Docker Desktop. From PowerShell:
 .\test-env\connect.ps1   # ssh in, straight into Asciide on ~/demo (re-attaches)
 .\test-env\connect.ps1 -Shell   # plain shell instead
 .\test-env\down.ps1      # delete the box
-node test-env/check.mjs  # 11 checks over real SSH: shell, git, search, detach, dropped connection
+node test-env/check.mjs  # 14 checks over real SSH: shell, git, search, detach, dropped connection
 ```
 
 The login is user `tester` with a test-only key that `up.ps1` creates in
