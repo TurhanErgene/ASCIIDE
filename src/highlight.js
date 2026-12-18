@@ -28,6 +28,21 @@ const LUA_KW = words('and break do else elseif end for function goto if in local
 const SQL_KW = words(`select from where insert into update delete create table drop alter join left right inner outer
   on and or not null is as order by group having limit offset values set distinct union all primary key foreign
   references index default exists case when then else end begin commit rollback`);
+// Verilog (IEEE 1364-2005) plus the SystemVerilog (IEEE 1800) words people use most.
+const VERILOG_KW = words(`always and assign automatic begin buf bufif0 bufif1 case casex casez cell cmos config deassign
+  default defparam design disable edge else end endcase endconfig endfunction endgenerate endmodule endprimitive
+  endspecify endtable endtask event for force forever fork function generate genvar highz0 highz1 if ifnone incdir
+  include initial inout input instance integer join large liblist library localparam macromodule medium module nand
+  negedge nmos nor noshowcancelled not notif0 notif1 or output parameter pmos posedge primitive pull0 pull1 pulldown
+  pullup pulsestyle_onevent pulsestyle_ondetect rcmos real realtime reg release repeat rnmos rpmos rtran rtranif0
+  rtranif1 scalared showcancelled signed small specify specparam strong0 strong1 supply0 supply1 table task time tran
+  tranif0 tranif1 tri tri0 tri1 triand trior trireg unsigned use uwire vectored wait wand weak0 weak1 while wire wor
+  xnor xor
+  always_comb always_ff always_latch assert assume bit break byte chandle class clocking const constraint continue
+  cover covergroup coverpoint do endclass endclocking endgroup endinterface endpackage endprogram endproperty
+  endsequence enum export extends extern final foreach import inside int interface logic longint modport new null
+  package packed priority program property rand randc return sequence shortint static string struct super this
+  typedef union unique var virtual void`);
 const CONSTS = words('true false null undefined NaN Infinity None True False nil TRUE FALSE NULL $true $false $null');
 
 const LANGS = {
@@ -39,6 +54,7 @@ const LANGS = {
   rb: { line: '#', quotes: '"\'', kw: RB_KW, calls: true },
   lua: { line: '--', block: ['--[[', ']]'], quotes: '"\'', kw: LUA_KW, calls: true },
   sql: { line: '--', block: ['/*', '*/'], quotes: '"\'', kw: SQL_KW, ci: true },
+  verilog: { line: '//', block: ['/*', '*/'], quotes: '"', kw: VERILOG_KW, hdl: true },
   conf: { line: '#', quotes: '"\'', kw: new Set() },
   json: { line: '//', block: ['/*', '*/'], quotes: '"', kw: new Set() },
   css: { block: ['/*', '*/'], quotes: '"\'', kw: new Set() },
@@ -61,6 +77,8 @@ const BY_EXT = {
   json: 'json', jsonc: 'json', json5: 'json',
   css: 'css', scss: 'css', less: 'css',
   html: 'markup', htm: 'markup', xml: 'markup', svg: 'markup', vue: 'markup', svelte: 'markup',
+  v: 'verilog', vh: 'verilog', sv: 'verilog', svh: 'verilog', vg: 'verilog',
+  pcf: 'conf', xdc: 'sh', sdc: 'sh', tcl: 'sh', lpf: 'conf', qsf: 'sh',
   md: 'md', markdown: 'md',
   diff: 'diff', patch: 'diff',
 };
@@ -187,6 +205,23 @@ export function tokenize(line, lang, state) {
       i += c === '/' ? 2 : 1;
       continue;
     }
+    if (lang.hdl && (c === "'" || /\d/.test(c)) && (i === 0 || !/[\w$]/.test(line[i - 1]))) {
+      // sized / based literals: 4'b1010, 8'hFF, 'd10, 1'bz
+      const m = line.slice(i).match(/^(\d[\d_]*\s*)?'[sS]?[bBoOdDhH]\s*[\da-fA-FxXzZ_?]+/);
+      if (m) {
+        fill(i, i + m[0].length, T.hlNumber);
+        i += m[0].length;
+        continue;
+      }
+    }
+    if (lang.hdl && c === '`') {
+      const m = line.slice(i).match(/^`\w+/); // `define, `timescale, `MACRO
+      if (m) {
+        fill(i, i + m[0].length, T.hlKeyword);
+        i += m[0].length;
+        continue;
+      }
+    }
     if (/\d/.test(c) && (i === 0 || !/[\w$]/.test(line[i - 1]))) {
       const m = line.slice(i).match(/^(0x[\da-f_]+|\d[\d_]*(\.\d+)?(e[+-]?\d+)?)/i);
       fill(i, i + m[0].length, T.hlNumber);
@@ -198,7 +233,8 @@ export function tokenize(line, lang, state) {
       let word = m[0];
       if (!lang.tags && !lang.ci && word.includes('-')) word = word.slice(0, word.indexOf('-')) || word;
       const key = lang.ci ? word.toLowerCase() : word;
-      if (lang.kw.has(key)) fill(i, i + word.length, T.hlKeyword);
+      if (lang.hdl && word[0] === '$') fill(i, i + word.length, T.hlFunc); // $display, $finish
+      else if (lang.kw.has(key)) fill(i, i + word.length, T.hlKeyword);
       else if (CONSTS.has(word)) fill(i, i + word.length, T.hlConst);
       else if (lang.calls && /^\s*\(/.test(line.slice(i + word.length))) fill(i, i + word.length, T.hlFunc);
       i += word.length;

@@ -11,6 +11,7 @@ const SHOW = 8;
 // Common names worth offering before they appear in any open file.
 const BUILTINS = {
   py: 'True False None self print len range enumerate isinstance dict list tuple set str int float bool open super Exception ValueError',
+  verilog: '$display $monitor $finish $stop $time $random $readmemh $readmemb $clog2 $signed $unsigned',
   js: 'console require module exports Promise undefined null true false JSON Object Array Math',
 };
 

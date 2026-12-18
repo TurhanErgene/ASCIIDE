@@ -11,9 +11,10 @@ export const DEFAULT_SERVERS = {
   py: [['pyright-langserver', '--stdio'], ['basedpyright-langserver', '--stdio'], ['pylsp']],
   js: [['typescript-language-server', '--stdio']],
   c: [['clangd']],
+  verilog: [['verible-verilog-ls'], ['svls']],
 };
 
-const LANGUAGE_ID = { py: 'python', c: 'cpp', sh: 'shellscript', rb: 'ruby', lua: 'lua', ps: 'powershell', json: 'json', css: 'css' };
+const LANGUAGE_ID = { verilog: 'verilog', py: 'python', c: 'cpp', sh: 'shellscript', rb: 'ruby', lua: 'lua', ps: 'powershell', json: 'json', css: 'css' };
 export function languageId(lang, file) {
   if (lang?.id === 'js') {
     const ext = path.extname(file || '').toLowerCase();

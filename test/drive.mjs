@@ -38,7 +38,7 @@ function launch(args) {
   proc = p;
 }
 const SESSION = `e2e-${process.pid}`;
-if (scenarioName !== 'persist') launch(['--no-server', root]);
+if (scenarioName !== 'persist') launch(['--no-server', process.env.ASE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -201,6 +201,19 @@ const scenarios = {
     await send(keys.altQ, 300);
     await send(keys.altQ, 1500);
     expect('Alt+Q twice quits', () => exited && exited.exitCode === 0);
+  },
+
+  async verilog() {
+    // Opens $ASE_FILE (a .v file) and dumps the screen to $SHOT_DIR/verilog.json.
+    await sleep(4000);
+    await send('\x1bo', 500);
+    await type(path.basename(process.env.ASE_FILE), 800);
+    await send(keys.enter, 1500);
+    await send('\x02', 600); // Ctrl+B: hide the sidebar
+    dump(path.join(process.env.SHOT_DIR || '.', 'verilog.json'));
+    expect('a .v file opens', (t) => t.includes('module blink'));
+    await send(keys.altQ, 300);
+    await send(keys.altQ, 1500);
   },
 
   async shots() {

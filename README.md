@@ -172,7 +172,8 @@ npm install -g pyright        # Python (or: pip install python-lsp-server)
 npm install -g typescript-language-server typescript   # JavaScript / TypeScript
 ```
 
-clangd is used for C/C++ when installed. Pick or turn off servers with
+clangd is used for C/C++ when installed. Verilog / SystemVerilog files (.v .vh .sv .svh) are
+highlighted, and use verible-verilog-ls or svls when installed. Pick or turn off servers with
 `"lsp"` in the settings file.
 
 ## Settings

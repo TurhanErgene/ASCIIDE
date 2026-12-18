@@ -216,3 +216,23 @@ test('language server messages are framed by Content-Length, even split or joine
   assert.equal(languageId({ id: 'py' }, 'a.py'), 'python');
   assert.equal(languageId({ id: 'js' }, 'a.ts'), 'typescript');
 });
+
+import { detectLang as langFor } from '../src/highlight.js';
+import { T as THEME } from '../src/theme.js';
+
+test('Verilog highlighting: keywords, sized numbers, directives, system tasks', () => {
+  const lang = langFor('top.v');
+  assert.equal(lang.id, 'verilog');
+  assert.equal(langFor('pkg.sv').id, 'verilog');
+  const line = "`define W 8 always @(posedge clk) q <= 4'b10_1z; $display(\"x\"); // done";
+  const { st } = tokenize(line, lang, false);
+  const at = (s) => st[line.indexOf(s)];
+  assert.equal(at('`define'), THEME.hlKeyword);
+  assert.equal(at('always'), THEME.hlKeyword);
+  assert.equal(at('posedge'), THEME.hlKeyword);
+  assert.equal(at("4'b"), THEME.hlNumber);
+  assert.equal(st[line.indexOf("4'b") + 6], THEME.hlNumber, 'the whole literal');
+  assert.equal(at('$display'), THEME.hlFunc);
+  assert.equal(at('"x"'), THEME.hlString);
+  assert.equal(at('// done'), THEME.hlComment);
+});
