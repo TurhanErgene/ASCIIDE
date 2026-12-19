@@ -763,7 +763,10 @@ test('mouse: click focuses panes, drag in a split terminal copies only that term
   press(app, sgr(32, ir.x + 4, ir.y));
   assert.ok(app.copy?.anchor, 'dragging selects');
   press(app, sgr(0, ir.x + 4, ir.y, true));
-  assert.equal(app.copy, null);
+  assert.equal(app.copy.byMouse, true, 'the selection stays marked');
+  press(app, 'x');
+  assert.equal(app.copy, null, 'the next key lets go of it');
+  assert.equal(app.curTerm().sent.at(-1), 'x', 'and reaches the shell');
   const osc = out.find((s) => s.startsWith('\x1b]52;c;'));
   assert.ok(osc, 'release copies to the clipboard');
   const text = Buffer.from(osc.slice(7, -1), 'base64').toString();
@@ -838,6 +841,22 @@ test('mouse: a drag held below the pane keeps scrolling until let go', async () 
   assert.equal(d.cy, end);
   assert.equal(d.anchor.cy, 2);
   clearInterval(app.watchTimer);
+});
+
+test('mouse: Ctrl+C on marked terminal text copies it instead of stopping the program', () => {
+  const app = makeApp('legacy');
+  const r = inner(app.layout().panel);
+  const ev = (b, x, up) => press(app, `\x1b[<${b};${r.x + x + 1};${r.y + 1}${up ? 'm' : 'M'}`);
+  const mark = () => (ev(0, 0), ev(32, 4), ev(0, 4, true));
+  const t = app.curTerm();
+  mark();
+  press(app, '\x03');
+  assert.deepEqual([t.sent, app.copy, app.clip.text], [[], null, '$ one']);
+  mark();
+  press(app, '\x1b');
+  assert.deepEqual([t.sent, app.copy], [[], null]);
+  press(app, '\x03');
+  assert.deepEqual(t.sent, ['\x03']);
 });
 
 test('Ctrl+Shift+Down / Up select five lines at a time', () => {

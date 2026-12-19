@@ -71,6 +71,9 @@ export class Doc {
     this.cx = 0;
     this.want = 0; // remembered column for up/down
     this.anchor = null; // other end of the selection
+    this.picked = null; // the word Ctrl+D last selected
+    this.extra = []; // more cursors (Ctrl+D): { anchor, cy, cx, want }
+    this.multi = false; // an edit at every cursor is under way
     this.top = 0;
     this.scrollX = 0; // first visible column
     this.undoStack = [];
@@ -261,8 +264,138 @@ export class Doc {
     this.moveV(n);
   }
 
-  // First press selects the word at the cursor; then each press selects its
-  // next match (one selection, not several cursors).
+  // ------------------------------------------------------- several cursors
+
+  // Every cursor, the main one last: { anchor, cy, cx, want }.
+  cursors() {
+    return [...this.extra, { anchor: this.anchor, cy: this.cy, cx: this.cx, want: this.want }];
+  }
+
+  load(c) {
+    this.anchor = c.anchor;
+    this.cy = c.cy;
+    this.cx = c.cx;
+    this.want = c.want;
+  }
+
+  // Take these as the cursors, joining ones that meet. `main` stays the main.
+  setCursors(list, main) {
+    const ends = (c) => {
+      const p = { cy: c.cy, cx: c.cx };
+      if (!c.anchor) return [p, p];
+      return before(c.anchor, p) ? [c.anchor, p] : [p, c.anchor];
+    };
+    const out = [];
+    for (const c of [...list].sort((a, b) => (before(ends(a)[0], ends(b)[0]) ? -1 : 1))) {
+      const last = out.at(-1);
+      const [a, b] = ends(c);
+      const [la, lb] = last ? ends(last) : [];
+      const same = last && a.cy === lb.cy && a.cx === lb.cx && (a === b || la === lb);
+      if (!last || !(before(a, lb) || same)) {
+        out.push(c);
+        continue;
+      }
+      if (before(lb, b)) Object.assign(last, { anchor: { ...la }, cy: b.cy, cx: b.cx, want: visCol(this.lines[b.cy], b.cx) });
+      if (c === main) main = last;
+    }
+    this.extra = out.filter((c) => c !== main);
+    this.load(main);
+  }
+
+  moveAll(fn) {
+    const list = this.cursors().map((c) => {
+      this.load(c);
+      fn();
+      return this.cursors().at(-1);
+    });
+    this.setCursors(list, list.at(-1));
+  }
+
+  // Do one change at every cursor, as one undo step. From the last to the
+  // first, so the ones still to do stay where they are; the ones done are
+  // remembered by their distance from the end, which changes above keep.
+  editAll(kind, fn) {
+    if (!this.edit(kind)) return;
+    const list = this.cursors();
+    const order = list.map((c, i) => ({ c, i })).sort((a, b) => (before(a.c, b.c) ? 1 : -1));
+    const done = [];
+    this.multi = true;
+    try {
+      order.forEach(({ c, i }, n) => {
+        this.load(c);
+        fn(order.length - 1 - n);
+        done[i] = { up: this.lines.length - this.cy, left: this.line().length - this.cx };
+      });
+    } finally {
+      this.multi = false;
+    }
+    const after = done.map(({ up, left }) => {
+      const cy = this.lines.length - up;
+      const cx = this.lines[cy].length - left;
+      return { anchor: null, cy, cx, want: visCol(this.lines[cy], cx) };
+    });
+    this.setCursors(after, after.at(-1));
+    this.hlFrom = 0;
+  }
+
+  // A key with several cursors. False when it is not one that works on all.
+  keyAll(k, pageH) {
+    const plain = !k.ctrl && !k.alt;
+    if (plain && k.name === 'escape') {
+      this.extra = [];
+      return true;
+    }
+    if (k.ctrl && !k.alt && k.name === 's') return false; // saving keeps them
+    if (k.name === 'paste') this.editAll('paste', () => this.insertText(k.text));
+    else if (plain && k.name === 'enter') this.editAll('newline', () => this.newline());
+    else if (plain && k.name === 'backspace') this.editAll('delete', () => this.backspace());
+    else if (plain && k.name === 'delete') this.editAll('delete', () => this.del());
+    else if (plain && k.name === 'tab' && !k.shift) this.editAll('type', () => this.indent(false));
+    else if (plain && k.ch) this.editAll('type', () => this.insertText(k.ch));
+    else if (!k.alt && (['left', 'right', 'home', 'end'].includes(k.name) || (plain && (k.name === 'up' || k.name === 'down')))) this.moveAll(() => this.oneKey(k, pageH));
+    else {
+      this.extra = [];
+      return false;
+    }
+    return true;
+  }
+
+  // The places of q: [{ cy, cx }], as whole words when the word was picked by
+  // Ctrl+D rather than selected by hand.
+  places(q, whole) {
+    const W = /[\p{L}\p{N}_$]/u;
+    const out = [];
+    this.lines.forEach((l, cy) => {
+      for (let i = l.indexOf(q); i >= 0; i = l.indexOf(q, i + q.length)) {
+        if (whole && (W.test(l[i - 1] || '') || W.test(l[i + q.length] || ''))) continue;
+        out.push({ cy, cx: i });
+      }
+    });
+    return out;
+  }
+
+  // Select every match of the selection, or of the word at the cursor.
+  selectAllMatches() {
+    if (!this.selRange()) {
+      const msg = this.selectNextMatch();
+      if (msg) return msg;
+    }
+    const r = this.selRange();
+    if (r.a.cy !== r.b.cy) return 'select text within one line first';
+    const q = this.selText();
+    const here = this.cursors().at(-1);
+    const list = this.places(q, this.picked === q).map((p) => {
+      const main = p.cy === r.a.cy && p.cx === r.a.cx;
+      return main ? here : { anchor: p, cy: p.cy, cx: p.cx + q.length, want: visCol(this.lines[p.cy], p.cx + q.length) };
+    });
+    if (!list.includes(here)) list.push(here);
+    this.setCursors(list, here);
+    this.lastKind = '';
+    return `${list.length} selected`;
+  }
+
+  // First press selects the word at the cursor; each further press adds its
+  // next match, so that typing changes them all.
   selectNextMatch() {
     const r = this.selRange();
     if (!r || r.a.cy !== r.b.cy) {
@@ -272,30 +405,32 @@ export class Doc {
       let b = this.cx;
       while (a > 0 && W.test(l[a - 1])) a--;
       while (b < l.length && W.test(l[b])) b++;
+      this.extra = [];
       if (a === b) return 'no word at the cursor';
       this.anchor = { cy: this.cy, cx: a };
       this.setX(b);
+      this.picked = this.selText();
       return null;
     }
     const q = this.selText();
-    let y = r.b.cy;
-    let from = r.b.cx;
-    for (let n = 0; n <= this.lines.length; n++) {
-      const i = this.lines[y].indexOf(q, from);
-      if (i >= 0) {
-        this.anchor = { cy: y, cx: i };
-        this.cy = y;
-        this.setX(i + q.length);
-        this.centerNext = true;
-        return null;
-      }
-      y = (y + 1) % this.lines.length;
-      from = 0;
-    }
+    const list = this.cursors();
+    const taken = (p) => list.some((c) => {
+      const a = c.anchor && before(c.anchor, c) ? c.anchor : c;
+      const b = a === c ? c.anchor || c : c;
+      return before(p, b) && before(a, { cy: p.cy, cx: p.cx + q.length });
+    });
+    const free = this.places(q, this.picked === q).filter((p) => !taken(p));
+    if (!free.length) return list.length > 1 ? `all ${list.length} are selected` : 'no other match in this file';
+    const p = free.find((x) => !before(x, r.b)) || free[0];
+    const main = { anchor: p, cy: p.cy, cx: p.cx + q.length, want: visCol(this.lines[p.cy], p.cx + q.length) };
+    this.setCursors([...list, main], main);
+    this.lastKind = ''; // what is typed now is an undo step of its own
+    this.centerNext = true;
     return null;
   }
 
   selectAll() {
+    this.extra = [];
     this.anchor = { cy: 0, cx: 0 };
     this.cy = this.lines.length - 1;
     this.setX(this.line().length);
@@ -303,12 +438,34 @@ export class Doc {
 
   // Text for Ctrl+C: the selection, or the whole line when nothing is selected.
   copyText() {
+    if (this.extra.length) {
+      const parts = this.inOrder().map((c) => this.textOf(c)).filter(Boolean);
+      if (parts.length) return { text: parts.join('\n'), line: false };
+    }
     const r = this.selRange();
     return r ? { text: this.selText(), line: false } : { text: this.line() + '\n', line: true };
   }
 
+  // The cursors from top to bottom, and the text one of them selects.
+  inOrder() {
+    return this.cursors().sort((a, b) => (before(a, b) ? -1 : 1));
+  }
+
+  textOf(c) {
+    const keep = this.cursors().at(-1);
+    this.load(c);
+    const t = this.selText();
+    this.load(keep);
+    return t;
+  }
+
   cut() {
     const c = this.copyText();
+    if (this.extra.length && !c.line) {
+      this.editAll('cut', () => this.dropSel());
+      return this.readOnly ? null : c;
+    }
+    this.extra = [];
     if (!this.edit('cut')) return null;
     if (c.line) {
       if (this.lines.length === 1) this.lines[0] = '';
@@ -320,6 +477,12 @@ export class Doc {
   }
 
   pasteClip(clip) {
+    if (this.extra.length) {
+      // As many lines as cursors: one each, as they were copied.
+      const parts = clip.text.replace(/\n$/, '').split('\n');
+      const each = parts.length === this.extra.length + 1;
+      return this.editAll('paste', (i) => this.insertText(each ? parts[i] : clip.text));
+    }
     if (clip.line && !this.selRange()) {
       this.setX(0);
       this.insertText(clip.text);
@@ -334,9 +497,10 @@ export class Doc {
       this.blocked = true;
       return false;
     }
+    if (this.multi) return true; // editAll() has recorded it
     const now = Date.now();
     if (kind !== this.lastKind || now - this.lastAt > 1000 || kind === 'newline') {
-      this.undoStack.push({ lines: this.lines.slice(), cy: this.cy, cx: this.cx });
+      this.undoStack.push(this.state());
       if (this.undoStack.length > 500) this.undoStack.shift();
       this.redoStack = [];
     }
@@ -353,17 +517,25 @@ export class Doc {
     if (!this.edit('setText')) return;
     this.lines = text.split(/\r?\n/);
     this.anchor = null;
+    this.extra = [];
     this.cy = clamp(this.cy, 0, this.lines.length - 1);
     this.setX(Math.min(this.cx, this.line().length));
     this.hlFrom = 0;
   }
 
+  // For undo: the text and the cursor; with several cursors, all of them.
+  state() {
+    const many = this.extra.length > 0;
+    return { lines: this.lines.slice(), cy: this.cy, cx: this.cx, anchor: many ? this.anchor : null, extra: this.extra.slice() };
+  }
+
   swap(from, to) {
     const s = from.pop();
     if (!s) return false;
-    to.push({ lines: this.lines.slice(), cy: this.cy, cx: this.cx });
+    to.push(this.state());
     this.lines = s.lines;
-    this.anchor = null;
+    this.anchor = s.anchor;
+    this.extra = s.extra;
     this.cy = clamp(s.cy, 0, this.lines.length - 1);
     this.setX(clamp(s.cx, 0, this.line().length));
     this.lastKind = '';
@@ -529,6 +701,7 @@ export class Doc {
 
   gotoLine(line, col = 1) {
     this.anchor = null;
+    this.extra = [];
     this.cy = clamp(line - 1, 0, this.lines.length - 1);
     this.setX(clamp(col - 1, 0, this.line().length));
     this.centerNext = true;
@@ -538,6 +711,7 @@ export class Doc {
   // current match if it still matches (used while typing in the find bar).
   find(q, dir = 1, stay = false) {
     if (!q) return false;
+    this.extra = [];
     const { qq, norm } = matcher(q);
     const r = this.selRange();
     const cur = { cy: this.cy, cx: this.cx };
@@ -575,6 +749,11 @@ export class Doc {
   // Returns a message for the status bar, or null.
   handleKey(k, pageH) {
     this.blocked = false;
+    if (this.extra.length && this.keyAll(k, pageH)) return this.blocked ? '! this window is read-only' : null;
+    return this.oneKey(k, pageH);
+  }
+
+  oneKey(k, pageH) {
     let msg = null;
     const movement = MOVES.has(k.name) && !k.alt;
     if (movement) {
@@ -663,7 +842,11 @@ export class Doc {
     const vc = visCol(this.line(), this.cx);
     if (vc < this.scrollX) this.scrollX = vc;
     if (vc >= this.scrollX + tw) this.scrollX = vc - tw + 1;
-    const sel = this.selRange();
+    const range = (c) => {
+      if (!c.anchor || (c.anchor.cy === c.cy && c.anchor.cx === c.cx)) return null;
+      return before(c.anchor, c) ? { a: c.anchor, b: c } : { a: c, b: c.anchor };
+    };
+    const sel = this.cursors().map(range).filter(Boolean);
     for (let i = 0; i < r.h; i++) {
       const ln = this.top + i;
       const y = r.y + i;
@@ -678,6 +861,14 @@ export class Doc {
       else scr.text(r.x + digits + 2, y, '| ', gst);
       this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
+    // The terminal shows one cursor; draw the others.
+    for (const c of this.extra) {
+      const x = visCol(this.lines[c.cy], c.cx) - this.scrollX;
+      const y = c.cy - this.top;
+      if (x < 0 || x >= tw || y < 0 || y >= r.h) continue;
+      const at = (r.y + y) * scr.cols + r.x + gw + x;
+      scr.st[at] = scr.st[at] ? `${scr.st[at]};7` : '7';
+    }
     return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + this.cy - this.top } : null;
   }
 
@@ -686,12 +877,8 @@ export class Doc {
     const styles = this.lineStyles(ln);
     const dg = this.diags.get(ln);
     // selection and search matches, as [start, end) index ranges
-    let s0 = -1;
-    let s1 = -1;
-    if (sel && ln >= sel.a.cy && ln <= sel.b.cy) {
-      s0 = ln === sel.a.cy ? sel.a.cx : 0;
-      s1 = ln === sel.b.cy ? sel.b.cx : line.length + 1;
-    }
+    const marks = sel.filter((s) => ln >= s.a.cy && ln <= s.b.cy).map((s) => [ln === s.a.cy ? s.a.cx : 0, ln === s.b.cy ? s.b.cx : line.length + 1]);
+    const inSel = (i) => marks.some(([a, b]) => i >= a && i < b);
     const hits = [];
     if (this.search) {
       const { qq, norm } = matcher(this.search);
@@ -706,7 +893,7 @@ export class Doc {
       const ch = String.fromCodePoint(cp);
       const w = cpWidth(cp, v);
       if (v >= L + tw) break;
-      let st = i >= s0 && i < s1 ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
+      let st = inSel(i) ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
       if (dg && dg.sev <= 2 && i >= dg.from && i < Math.max(dg.to, dg.from + 1)) st = st ? `${st};4` : '4';
       if (cp === 9) {
         if (st === T.selText) for (let q = 0; q < w; q++) if (v + q >= L && v + q < L + tw) scr.set(x + v + q - L, y, ' ', st);
@@ -721,13 +908,13 @@ export class Doc {
       i += ch.length;
     }
     // show that the line break is selected
-    if (s1 > line.length && v >= L && v < L + tw) scr.set(x + v - L, y, ' ', T.selText);
+    if (marks.some((m) => m[1] > line.length) && v >= L && v < L + tw) scr.set(x + v - L, y, ' ', T.selText);
   }
 
   status() {
     const col = visCol(this.line(), this.cx) + 1;
     const r = this.selRange();
-    const sel = r ? `  (${this.selText().length} selected)` : '';
+    const sel = this.extra.length ? `  (${this.extra.length + 1} cursors)` : r ? `  (${this.selText().length} selected)` : '';
     return `Ln ${this.cy + 1}, Col ${col}${sel}  ${this.eol === '\r\n' ? 'CRLF' : 'LF'}  ${this.useTabs ? 'Tabs' : `Spaces:${editorPrefs.tabSize}`}${this.readOnly ? '  [read-only]' : ''}`;
   }
 }

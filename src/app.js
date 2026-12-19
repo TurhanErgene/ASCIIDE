@@ -107,15 +107,18 @@ Editing (VS Code keys)
   Shift+Alt+F        format the file with the language's usual tool
                      (Prettier, Ruff, clang-format ...); it must be installed.
                      "formatOnSave": true in the settings does it on Ctrl+S
-  Ctrl+D             select word, then its next match
+  Ctrl+D             select the word; each further press selects its next match
+                     too, and typing then changes them all. Esc: one again
+  Ctrl+F2            select every match at once (Ctrl+Shift+L too, where the
+                     terminal sends it)
   F1 > "Help: List all key bindings" shows every key; change any of them
   with "keybindings" in the settings file.
 
 Mouse
   Click to focus a pane, place the cursor or open a file. Double-click
   selects a word, triple-click a line. Drag to select:
-  in a terminal the selection stays inside that terminal and is copied when
-  you let go. Wheel scrolls. Shift+drag uses your terminal app's own
+  in a terminal the selection stays inside that terminal, is copied when
+  you let go, and stays marked until the next key or click. Wheel scrolls. Shift+drag uses your terminal app's own
   selection. "mouse": false in the settings turns this off.
 
 Updates
@@ -542,6 +545,7 @@ export class App {
   runCommand(name) {
     const d = this.curDoc();
     const ed = (f) => {
+      if (!name.endsWith('Match') && !name.endsWith('Matches')) d.extra = []; // the rest work on one cursor
       const msg = f(d);
       if (d.blocked) this.flash('! this window is read-only');
       else if (msg) this.flash(msg);
@@ -578,6 +582,7 @@ export class App {
       case 'editor.addComment': return ed((x) => x.comment('add'));
       case 'editor.removeComment': return ed((x) => x.comment('remove'));
       case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
+      case 'editor.selectAllMatches': return ed((x) => x.selectAllMatches());
       case 'editor.selectUp': return ed((x) => x.selectRows(-5));
       case 'editor.selectDown': return ed((x) => x.selectRows(5));
       case 'editor.format':
@@ -627,7 +632,7 @@ export class App {
   }
 
   inShell() {
-    return this.focus === 'terminal' && !!this.curTerm() && !this.copy;
+    return this.focus === 'terminal' && !!this.curTerm() && (!this.copy || !!this.copy.byMouse);
   }
 
   // Is this key one of the global prefixes (T W E P Q)?
@@ -682,6 +687,17 @@ export class App {
     if (this.focus === 'terminal') {
       const t = this.curTerm();
       if (!t) return;
+      if (this.copy?.byMouse) {
+        // Marked with the mouse: Ctrl+C copies it, Esc lets go of it, and
+        // any other key lets go of it and reaches the shell.
+        const text = this.copy.selectedText();
+        this.copy = null;
+        if (k.name === 'escape') return;
+        if (k.ctrl && !k.alt && k.name === 'c' && text) {
+          this.setClipboard(text);
+          return this.flash(`copied ${text.length} characters from terminal ${this.termIdx + 1}`);
+        }
+      }
       if (this.copy) return this.copyKey(k);
       if (k.name === 'paste') {
         t.scrollToBottom();
@@ -804,8 +820,9 @@ export class App {
     if (m.release) {
       this.endDrag();
       if (drag?.kind === 'term' && this.copy?.anchor) {
+        // Copied, and it stays marked until the next key or click.
         const text = this.copy.selectedText();
-        this.copy = null;
+        this.copy.byMouse = true;
         if (text) {
           this.setClipboard(text);
           this.flash(`copied ${text.length} characters from terminal ${this.termIdx + 1}`);
@@ -875,6 +892,7 @@ export class App {
 
   // Place the cursor at the mouse in a file window (extend = keep the anchor).
   mouseToDoc(d, r, m, extend) {
+    d.extra = [];
     const gw = String(d.lines.length).length + 4;
     const ln = Math.max(0, Math.min(d.lines.length - 1, d.top + m.y - r.y));
     const want = Math.max(0, m.x - r.x - gw + d.scrollX);
@@ -927,6 +945,7 @@ export class App {
     } else {
       const t = this.terms[p.idx];
       if (!t) return;
+      if (this.copy?.byMouse) this.copy = null;
       if (this.copy?.t === t) this.copy.y = Math.max(0, Math.min(this.copy.last, this.copy.y + n));
       else t.scrollLines(n);
     }
@@ -1094,7 +1113,7 @@ export class App {
   // Open or refresh the list for the word at the cursor. manual: asked for
   // with Alt+/ or Ctrl+Space; trig: the character just typed.
   complete(d, manual, trig = '') {
-    if (d.readOnly || d.anchor) return void (this.comp = null);
+    if (d.readOnly || d.anchor || d.extra.length) return void (this.comp = null);
     const { start, prefix } = prefixAt(d.line(), d.cx);
     const member = trig === '.' && this.lspFor?.(d);
     if (!manual && !member && prefix.length < 2) return void (this.comp = null);
@@ -2165,7 +2184,7 @@ export class App {
     });
     const t = this.terms[idx];
     const back = t?.scrolledBack || 0;
-    const hint = this.copy?.t === t ? 'COPY MODE' : back ? `scrollback -${back}` : `${this.key('terminal')} 1-9`;
+    const hint = this.copy?.t === t ? (this.copy.byMouse ? 'SELECTED' : 'COPY MODE') : back ? `scrollback -${back}` : `${this.key('terminal')} 1-9`;
     tabs(this.scr, r, items.length ? items : [{ label: 'TERMINAL', active: true }], f, hint);
     const ir = inner(r);
     if (!t) {
@@ -2271,6 +2290,7 @@ export class App {
     if (this.focus === 'terminal') {
       const t = this.curTerm();
       if (!t) return '';
+      if (this.copy?.byMouse) return 'copied   Esc or any key lets go of the selection';
       if (this.copy) return this.copy.status();
       return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
     }
@@ -2335,7 +2355,7 @@ export class App {
     }
     const badge =
       this.focus === 'explorer' ? (this.sideView === 'git' ? ' GIT ' : ' EXPLORER ')
-      : this.focus === 'terminal' ? ` ${this.copy ? 'COPY' : 'TERMINAL'} ${this.termIdx + 1} `
+      : this.focus === 'terminal' ? ` ${this.copy && !this.copy.byMouse ? 'COPY' : 'TERMINAL'} ${this.termIdx + 1} `
       : this.curDoc() ? ` WINDOW ${this.winIdx + 1} `
       : this.panes.editor ? ' EDITOR '
       : ' WELCOME ';

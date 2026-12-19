@@ -76,3 +76,74 @@ test('Left and Ctrl+Left move the cursor after the editor has drawn', async () =
   d.handleKey({ name: 'left', ctrl: true }, 10);
   assert.equal(d.cx, 6);
 });
+
+const K1 = (name, more = {}) => ({ name, ctrl: false, alt: false, shift: false, ...(name.length === 1 && !more.ctrl ? { ch: name } : {}), ...more });
+const many = (text, presses) => {
+  const d = new Doc({ text });
+  for (let i = 0; i < presses; i++) d.selectNextMatch();
+  return d;
+};
+const typeAll = (d, ...names) => names.forEach((n) => d.handleKey(typeof n === 'string' ? K1(n) : n, 20));
+
+test('Ctrl+D adds the next match; typing changes them all in one undo step', () => {
+  const d = many('foo = foo + food\nfoo\nbar', 2);
+  assert.equal(d.extra.length, 1);
+  typeAll(d, 'x', 'y');
+  assert.deepEqual(d.lines, ['xy = xy + food', 'foo', 'bar']);
+  typeAll(d, 'backspace', 'enter', '!');
+  assert.deepEqual(d.lines, ['x', '! = x', '! + food', 'foo', 'bar']);
+  for (let i = 0; i < 9 && d.lines[0] !== 'foo = foo + food'; i++) typeAll(d, K1('z', { ctrl: true }));
+  assert.deepEqual(d.lines, ['foo = foo + food', 'foo', 'bar']);
+  assert.equal(d.extra.length, 1, 'undo brings the cursors back');
+  assert.equal(d.selText(), 'foo');
+  assert.equal(d.selectNextMatch(), null);
+  assert.equal(d.selectNextMatch(), 'all 3 are selected', 'food is another word');
+  typeAll(d, 'escape', 'Z');
+  assert.deepEqual(d.lines, ['foo = foo + food', 'Z', 'bar']);
+});
+
+test('Ctrl+D goes on from the top after the last match', () => {
+  const d = new Doc({ text: 'a b\na b\na b' });
+  d.cy = 1;
+  for (let i = 0; i < 3; i++) d.selectNextMatch();
+  assert.deepEqual(d.cursors().map((c) => c.cy).sort(), [0, 1, 2]);
+  assert.equal(d.cy, 0, 'the newest is the one in view');
+});
+
+test('select every match, also as part of words when selected by hand', () => {
+  const d = new Doc({ text: 'foo food\nfoo' });
+  assert.equal(d.selectAllMatches(), '2 selected');
+  const e = new Doc({ text: 'foo food\nfoo' });
+  e.anchor = { cy: 0, cx: 0 };
+  e.setX(3);
+  assert.equal(e.selectAllMatches(), '3 selected');
+  typeAll(e, 'x');
+  assert.deepEqual(e.lines, ['x xd', 'x']);
+});
+
+test('several cursors: move, select, delete, join lines, copy and paste', () => {
+  const d = many('k: a\nk: bb\nk: c', 3);
+  typeAll(d, 'end', K1('left', { shift: true, ctrl: true }));
+  const clip = d.copyText();
+  assert.equal(clip.text, 'a\nbb\nc');
+  d.cut();
+  assert.deepEqual(d.lines, ['k: ', 'k: ', 'k: ']);
+  typeAll(d, '<');
+  d.pasteClip(clip);
+  assert.deepEqual(d.lines, ['k: <a', 'k: <bb', 'k: <c']);
+  typeAll(d, 'home', 'delete', 'delete', 'backspace');
+  assert.deepEqual(d.lines, [' <a <bb <c']);
+  assert.equal(d.extra.length, 2);
+  typeAll(d, '-');
+  assert.deepEqual(d.lines, ['- <a- <bb- <c']);
+  typeAll(d, K1('home', { ctrl: true }));
+  assert.equal(d.extra.length, 0, 'cursors that meet become one');
+});
+
+test('several cursors: read-only stays as it is', () => {
+  const d = new Doc({ text: 'a a', readOnly: true });
+  d.selectNextMatch();
+  d.selectNextMatch();
+  assert.match(d.handleKey(K1('x'), 20), /read-only/);
+  assert.deepEqual(d.lines, ['a a']);
+});

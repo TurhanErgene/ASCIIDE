@@ -36,7 +36,8 @@ export const COMMANDS = {
   'editor.toggleComment': { label: 'Comment / uncomment line(s)', when: 'editor' },
   'editor.addComment': { label: 'Comment line(s)', when: 'editor' },
   'editor.removeComment': { label: 'Uncomment line(s)', when: 'editor' },
-  'editor.selectNextMatch': { label: 'Select the word, then its next match', when: 'editor' },
+  'editor.selectNextMatch': { label: 'Select the word, then also its next match', when: 'editor' },
+  'editor.selectAllMatches': { label: 'Select every match of the word', when: 'editor' },
   'editor.selectUp': { label: 'Select 5 lines up', when: 'editor' },
   'editor.selectDown': { label: 'Select 5 lines down', when: 'editor' },
   'editor.format': { label: 'Format the file', when: 'any' },
@@ -74,6 +75,8 @@ export const DEFAULT_BINDINGS = {
   'alt+shift+f': ['editor.format'],
   'ctrl+shift+i': ['editor.format'], // VS Code's key on Linux
   'ctrl+d': ['editor.selectNextMatch'],
+  'ctrl+shift+l': ['editor.selectAllMatches'],
+  'ctrl+f2': ['editor.selectAllMatches'], // the same, where Ctrl+Shift+L is sent as Ctrl+L
   'alt+/': ['editor.complete'],
   'ctrl+space': ['editor.complete'],
 };

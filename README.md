@@ -81,7 +81,8 @@ command palette, where *Help: List all key bindings* has the full list.
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
 `Ctrl+/` comment or uncomment, `Ctrl+K` `Ctrl+C` comment and `Ctrl+K` `Ctrl+U`
 uncomment the selected lines (plain `C` and `U` work too), `Ctrl+D` select the
-word and then its next match, `Shift+Arrows` select, `Ctrl+Shift+Up` / `Down`
+word and, with each further press, its next match too, to change them all at
+once (`Ctrl+F2` selects every match), `Shift+Arrows` select, `Ctrl+Shift+Up` / `Down`
 select five lines at a time, `Shift+PgUp` / `PgDn` a page. Classic terminals cannot tell `Ctrl+Shift+K` from
 `Ctrl+K`; there, `Ctrl+K` `Ctrl+K` deletes the line.
 
@@ -94,7 +95,8 @@ with changes inside.
 
 **Mouse:** click to focus or open, drag to select (double-click a word,
 triple-click a line), wheel to scroll. A drag in
-a terminal copies only that terminal's text. Shift+drag uses your terminal
+a terminal copies only that terminal's text, which stays marked until the next
+key. Shift+drag uses your terminal
 app's own selection.
 
 Copying also reaches your own computer's clipboard over SSH, in terminals that
