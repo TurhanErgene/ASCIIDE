@@ -130,6 +130,25 @@ and errors appear too:
 | C, C++ | clangd |
 | Verilog, SystemVerilog | verible-verilog-ls or svls |
 
+## Formatting
+
+`Shift+Alt+F` formats the file, with the tool its language usually has and your
+project's settings for it. A tool installed in the project (`node_modules`,
+`.venv`) comes first, then one on your `PATH`:
+
+| Language | Formatter |
+| --- | --- |
+| JavaScript, TypeScript, JSON, HTML, CSS, Markdown, YAML | `npm install -g prettier` |
+| Python | `pip install ruff`, or Black |
+| C, C++ | clang-format |
+| Go, Rust | gofmt, rustfmt |
+| Shell | shfmt |
+| Verilog, SystemVerilog | verible-verilog-format |
+
+`"formatOnSave": true` in the settings formats on every `Ctrl+S`, and `"format"`
+sets another tool for a file extension. A formatter from a project runs that
+project's code, so be careful in folders you do not trust.
+
 ## Settings
 
 `F1`, then *Settings: Open settings file*. It lives at

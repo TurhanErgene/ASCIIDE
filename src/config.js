@@ -20,6 +20,8 @@ export const DEFAULTS = {
   mouse: true, // click, drag to select (and copy), wheel to scroll; false leaves the mouse to the terminal app
   keybindings: {}, // key -> command, or null to free the key (see keybindings.js)
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
+  format: {}, // file extension -> [command, ...args]; false turns formatting off
+  formatOnSave: false,
   scrollback: 5000,
   theme: 'default', // a name from themes.js
   colors: {}, // single colours changed on top of the theme
@@ -79,6 +81,12 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // Language servers for completions and errors, by language. Leave out to
   // use the defaults (Python: pyright, else pylsp), or false for none.
   // "lsp": { "py": ["pylsp"], "js": ["typescript-language-server", "--stdio"] },
+
+  // Shift+Alt+F formats a file: Prettier, Ruff or Black, clang-format, gofmt,
+  // rustfmt, shfmt or Verible, if installed. Your own, by file extension: it
+  // gets the text on stdin and prints the result; {file} is the file's path.
+  // "format": { "py": ["black", "-q", "--stdin-filename", "{file}", "-"] },
+  // "formatOnSave": true,
 
   // Lines each terminal keeps for Shift+PgUp.
   "scrollback": 5000,
@@ -195,7 +203,7 @@ export function normalize(raw) {
   num('sidebarWidth', 12, 120, true);
   num('scrollback', 0, 200000);
   if (cfg.tabSize) cfg.tabSize = Math.round(cfg.tabSize);
-  for (const k of ['insertSpaces', 'sidebar']) {
+  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave']) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);
@@ -213,6 +221,12 @@ export function normalize(raw) {
       Object.values(raw.lsp).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')));
     if (ok) cfg.lsp = raw.lsp;
     else warn.push('"lsp" must be false, or like { "py": ["pylsp"] }');
+  }
+  if (raw.format !== undefined) {
+    const ok = raw.format === false || (raw.format && typeof raw.format === 'object' && !Array.isArray(raw.format) &&
+      Object.values(raw.format).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')));
+    if (ok) cfg.format = raw.format;
+    else warn.push('"format" must be false, or like { "py": ["black", "-q", "-"] }');
   }
   if (raw.exclude !== undefined) {
     if (Array.isArray(raw.exclude) && raw.exclude.every((s) => typeof s === 'string')) cfg.exclude = raw.exclude;

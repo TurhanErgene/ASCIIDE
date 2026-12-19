@@ -25,6 +25,7 @@ import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageI
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
+import { formatterFor, mapCursor, runFormatter } from './format.js';
 import { ENTER_SCREEN, LEAVE_SCREEN, MOUSE_OFF, MOUSE_ON } from './session.js';
 
 export const VERSION = '0.2.0';
@@ -103,6 +104,9 @@ Editing (VS Code keys)
   Ctrl+K Ctrl+C      comment line(s)       Ctrl+K Ctrl+U      uncomment line(s)
   Ctrl+K Ctrl+K      delete line(s), for terminals that send Ctrl+Shift+K as
                      Ctrl+K. After Ctrl+K a plain C or U works too; Esc cancels
+  Shift+Alt+F        format the file with the language's usual tool
+                     (Prettier, Ruff, clang-format ...); it must be installed.
+                     "formatOnSave": true in the settings does it on Ctrl+S
   Ctrl+D             select word, then its next match
   F1 > "Help: List all key bindings" shows every key; change any of them
   with "keybindings" in the settings file.
@@ -576,6 +580,9 @@ export class App {
       case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
       case 'editor.selectUp': return ed((x) => x.selectRows(-5));
       case 'editor.selectDown': return ed((x) => x.selectRows(5));
+      case 'editor.format':
+        if (this.focus !== 'editor' || !d) return this.flash('Shift+Alt+F formats a file: go to the editor first   (Alt+F searches)');
+        return this.format(d);
       case 'editor.complete': return this.complete(d, true);
     }
   }
@@ -735,6 +742,7 @@ export class App {
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
     this.lspTouch(d, k.ctrl && k.name === 's');
+    if (k.ctrl && !k.alt && k.name === 's') this.formatSaved(d);
     const typed = k.ch && !k.ctrl && !k.alt;
     if (typed || (this.comp && k.name === 'backspace' && !k.ctrl && !k.alt)) this.complete(d, false, typed ? k.ch : '');
     else this.comp = null;
@@ -964,6 +972,60 @@ export class App {
   }
 
   // After an edit, tell the language server soon (so errors update).
+  // Format Document. The text changes in one undo step, and only if nothing
+  // was typed in the meantime; after a save the result is saved as well.
+  async format(d, { saved = false } = {}) {
+    if (d.readOnly || !d.file) return saved ? undefined : this.flash(d.readOnly ? '! this window is read-only' : '! save the file first, so its type is known');
+    const f = formatterFor(d.file, this.cwd, this.cfg?.format);
+    if (f.missing) return saved ? undefined : this.flash(`! ${f.missing}`);
+    if (d.formatting) return;
+    const before = d.lines.join('\n');
+    if (!saved) this.flash(`formatting with ${f.name} ...`);
+    d.formatting = true;
+    let text;
+    try {
+      text = await runFormatter(f, before, d.file);
+    } catch (e) {
+      this.flash(`! ${saved ? 'saved, but ' : ''}not formatted, ${f.name}: ${e.message}`);
+      return this.requestRender();
+    } finally {
+      d.formatting = false;
+    }
+    if (this.exiting || !this.wins.includes(d)) return;
+    this.safe(() => {
+      if (d.lines.join('\n') !== before) {
+        if (!saved) this.flash('! not formatted: the text changed in the meantime');
+      } else if (text === before) {
+        if (!saved) this.flash('already formatted');
+      } else {
+        const at = mapCursor(d.lines, d, text.split('\n'));
+        const row = d.cy - d.top;
+        d.setText(text);
+        d.cy = at.cy;
+        d.setX(at.cx);
+        d.top = Math.max(0, at.cy - row);
+        this.comp = null;
+        let msg = `formatted with ${f.name}`;
+        if (saved) {
+          try {
+            msg = d.save() || `saved ${d.title}, ${msg}`;
+          } catch (e) {
+            msg = `! formatted, but not saved: ${e.message}`;
+          }
+        }
+        this.flash(msg);
+        this.lspTouch(d, saved);
+      }
+      this.requestRender();
+    });
+  }
+
+  // "formatOnSave": the file is on disk already, so a formatter that fails
+  // loses nothing.
+  formatSaved(d) {
+    if (this.cfg?.formatOnSave && !d.dirty) this.format(d, { saved: true });
+  }
+
   lspTouch(d, saved) {
     if (!this.lsps.get(d.lang?.id)) return;
     clearTimeout(this.lspTimer);
@@ -1683,6 +1745,7 @@ export class App {
     if (!d) return this.flash('no window to save');
     try {
       this.flash(d.save() || `saved ${d.title}`);
+      this.formatSaved(d);
     } catch (e) {
       this.flash(`! ${e.message}`);
     }
@@ -1900,6 +1963,7 @@ export class App {
       { label: 'Terminal: Shorter panel', keys: `${P}${Tk} -`, run: () => this.resizePanel(-0.05) },
       { label: 'File: Open file by name', keys: `${P}${this.key('open')}`, run: () => this.quickOpen() },
       { label: 'File: Save', keys: 'Ctrl+S', run: () => this.save() },
+      { label: 'File: Format document', keys: 'Shift+Alt+F', run: () => (this.curDoc() ? this.format(this.curDoc()) : this.flash('no file open')) },
       { label: 'File: New file', keys: 'a (explorer)', run: () => this.explorerAdd() },
       { label: 'File: Rename', keys: 'r (explorer)', run: () => this.explorerRename() },
       { label: 'File: Delete', keys: 'd (explorer)', run: () => this.explorerDelete() },

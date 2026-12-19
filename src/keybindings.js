@@ -39,6 +39,7 @@ export const COMMANDS = {
   'editor.selectNextMatch': { label: 'Select the word, then its next match', when: 'editor' },
   'editor.selectUp': { label: 'Select 5 lines up', when: 'editor' },
   'editor.selectDown': { label: 'Select 5 lines down', when: 'editor' },
+  'editor.format': { label: 'Format the file', when: 'any' },
   'editor.complete': { label: 'Show completions', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
@@ -70,6 +71,8 @@ export const DEFAULT_BINDINGS = {
   'ctrl+k ctrl+t': ['view.theme'],
   'ctrl+shift+up': ['editor.selectUp'],
   'ctrl+shift+down': ['editor.selectDown'],
+  'alt+shift+f': ['editor.format'],
+  'ctrl+shift+i': ['editor.format'], // VS Code's key on Linux
   'ctrl+d': ['editor.selectNextMatch'],
   'alt+/': ['editor.complete'],
   'ctrl+space': ['editor.complete'],

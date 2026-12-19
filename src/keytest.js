@@ -40,6 +40,7 @@ export const STEPS = [
   ['Shift+Right', is('right', { shift: true }), 'select'],
   ['Shift+Down', is('down', { shift: true }), 'select lines'],
   ['Ctrl+Shift+Down', is('down', { ctrl: true, shift: true }), 'select 5 lines'],
+  ['Shift+Alt+F', is('f', { alt: true, shift: true }), 'format the file'],
   ['Ctrl+Left', is('left', { ctrl: true }), 'word left'],
   ['Ctrl+Shift+Right', is('right', { ctrl: true, shift: true }), 'select a word'],
   ['Ctrl+Home', is('home', { ctrl: true }), 'top of file'],
