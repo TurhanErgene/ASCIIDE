@@ -7,6 +7,8 @@ import path from 'node:path';
 // connects a terminal to it. Messages are newline-delimited JSON:
 //   client -> server  attach {cols, rows, truecolor} | in {d} | size {cols, rows} | info | kill
 //   server -> client  out {d} | bye {reason} | info {...}
+// bye with the reason 'restart' asks the client to start a new server and
+// attach to it.
 
 // alt screen, no autowrap, hide cursor, bracketed paste, kitty keyboard
 // protocol (disambiguate), then ask whether kitty mode stuck + device attrs.
@@ -56,6 +58,11 @@ export function sockPath(name) {
 
 export function logPath(name) {
   return path.join(sessionDir(), `${name}.log`);
+}
+
+// Where a restarting session leaves its open files for its next server.
+export function restartPath(name) {
+  return path.join(sessionDir(), `${name}.restart.json`);
 }
 
 export function sessionNames() {

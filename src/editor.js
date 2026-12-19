@@ -232,6 +232,35 @@ export class Doc {
     return null;
   }
 
+  // Select the word (or the run of symbols) at the cursor; spaces count too.
+  selectWord() {
+    const l = this.line();
+    if (!l) return;
+    const i = Math.min(this.cx, l.length - 1);
+    const kind = (c) => (/\s/.test(c) ? 0 : isWord(c) ? 1 : 2);
+    let a = i;
+    let b = i + 1;
+    while (a > 0 && kind(l[a - 1]) === kind(l[i])) a--;
+    while (b < l.length && kind(l[b]) === kind(l[i])) b++;
+    this.anchor = { cy: this.cy, cx: a };
+    this.setX(b);
+  }
+
+  // Select the cursor's line with its line break.
+  selectLine() {
+    this.anchor = { cy: this.cy, cx: 0 };
+    if (this.cy < this.lines.length - 1) {
+      this.cy++;
+      this.setX(0);
+    } else this.setX(this.line().length);
+  }
+
+  // Move the cursor n lines, selecting on the way.
+  selectRows(n) {
+    this.anchor ??= { cy: this.cy, cx: this.cx };
+    this.moveV(n);
+  }
+
   // First press selects the word at the cursor; then each press selects its
   // next match (one selection, not several cursors).
   selectNextMatch() {

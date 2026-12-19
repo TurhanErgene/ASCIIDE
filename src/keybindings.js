@@ -37,6 +37,8 @@ export const COMMANDS = {
   'editor.addComment': { label: 'Comment line(s)', when: 'editor' },
   'editor.removeComment': { label: 'Uncomment line(s)', when: 'editor' },
   'editor.selectNextMatch': { label: 'Select the word, then its next match', when: 'editor' },
+  'editor.selectUp': { label: 'Select 5 lines up', when: 'editor' },
+  'editor.selectDown': { label: 'Select 5 lines down', when: 'editor' },
   'editor.complete': { label: 'Show completions', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
@@ -66,6 +68,8 @@ export const DEFAULT_BINDINGS = {
   // For terminals that cannot tell Ctrl+Shift+K from Ctrl+K.
   'ctrl+k ctrl+k': ['editor.deleteLine'],
   'ctrl+k ctrl+t': ['view.theme'],
+  'ctrl+shift+up': ['editor.selectUp'],
+  'ctrl+shift+down': ['editor.selectDown'],
   'ctrl+d': ['editor.selectNextMatch'],
   'alt+/': ['editor.complete'],
   'ctrl+space': ['editor.complete'],

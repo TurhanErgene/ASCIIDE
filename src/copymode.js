@@ -71,6 +71,26 @@ export class CopyMode {
     this.x = i;
   }
 
+  // Select the text without spaces around a cell, or a whole line.
+  selectWord({ x, y }) {
+    const l = this.text(y);
+    let a = x;
+    let b = x;
+    if (l[x] && l[x] !== ' ') {
+      while (a > 0 && l[a - 1] !== ' ') a--;
+      while (b < l.length - 1 && l[b + 1] !== ' ') b++;
+    }
+    this.anchor = { x: a, y };
+    this.x = b;
+    this.y = y;
+  }
+
+  selectLine({ y }) {
+    this.anchor = { x: 0, y };
+    this.y = y;
+    this.x = this.cols - 1;
+  }
+
   range() {
     if (!this.anchor) return null;
     const cur = { x: this.x, y: this.y };
@@ -129,6 +149,8 @@ export class CopyMode {
       case 'down': case 'j': this.move(1); break;
       case 'left': case 'h': this.move(0, -1); break;
       case 'right': case 'l': this.move(0, 1); break;
+      case 'C-up': this.move(k.shift ? -5 : -1); break;
+      case 'C-down': this.move(k.shift ? 5 : 1); break;
       case 'pageup': case 'C-b': case 'C-u': this.move(-page); break;
       case 'pagedown': case 'C-f': case 'C-d': this.move(page); break;
       case 'home': case '0': case '^': this.x = 0; break;

@@ -80,7 +80,8 @@ command palette, where *Help: List all key bindings* has the full list.
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
 `Ctrl+/` comment or uncomment, `Ctrl+K` `Ctrl+C` comment and `Ctrl+K` `Ctrl+U`
 uncomment the selected lines (plain `C` and `U` work too), `Ctrl+D` select the
-word and then its next match. Classic terminals cannot tell `Ctrl+Shift+K` from
+word and then its next match, `Shift+Arrows` select, `Ctrl+Shift+Up` / `Down`
+select five lines at a time, `Shift+PgUp` / `PgDn` a page. Classic terminals cannot tell `Ctrl+Shift+K` from
 `Ctrl+K`; there, `Ctrl+K` `Ctrl+K` deletes the line.
 
 **Explorer:** arrows move, `Enter` opens, `a` new file (end with `/` for a
@@ -90,7 +91,8 @@ with changes inside.
 
 **Git view:** `Enter` shows the diff, `Space` stages or unstages, `c` commits.
 
-**Mouse:** click to focus or open, drag to select, wheel to scroll. A drag in
+**Mouse:** click to focus or open, drag to select (double-click a word,
+triple-click a line), wheel to scroll. A drag in
 a terminal copies only that terminal's text. Shift+drag uses your terminal
 app's own selection.
 
@@ -104,6 +106,13 @@ so Asciide never sees them. `Alt` gets through nearly everywhere.
 `Ctrl+Shift+<key>` works as well where the terminal passes it on, which you can
 check with `acd keys`. `Ctrl+T` also starts the terminal keys; in a shell, any
 key that is not a terminal command is passed on together with it.
+
+## Updating
+
+A session keeps running the version it was started with. After an update its
+title bar says `OLD VERSION`: press `F1` and choose *Restart* to start it again
+with your files, unsaved text and layout. The shells are new ones, so programs
+running in them stop. `acd ls` marks old sessions too.
 
 ## Completion
 

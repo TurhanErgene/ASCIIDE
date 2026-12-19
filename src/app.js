@@ -107,10 +107,17 @@ Editing (VS Code keys)
   with "keybindings" in the settings file.
 
 Mouse
-  Click to focus a pane, place the cursor or open a file. Drag to select:
+  Click to focus a pane, place the cursor or open a file. Double-click
+  selects a word, triple-click a line. Drag to select:
   in a terminal the selection stays inside that terminal and is copied when
   you let go. Wheel scrolls. Shift+drag uses your terminal app's own
   selection. "mouse": false in the settings turns this off.
+
+Updates
+  A session keeps running the version it was started with. When Asciide has
+  been updated since, the title bar says OLD VERSION: F1 > "Restart" starts
+  the session again with your files, unsaved text and layout. The shells are
+  new ones, so programs running in them stop.
 
 Completion
   Typing 2 letters of a word lists matches: words from the open files and
@@ -157,6 +164,7 @@ Git ({git})
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
+  Ctrl+Shift+Up/Down select 5 lines at a time    Shift+PgUp/PgDn a page
   Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
   Ctrl+G go to line (line or line:col)
   Ctrl+Left/Right by word    Ctrl+Home/End top/bottom    PgUp/PgDn page
@@ -169,6 +177,7 @@ Copy mode ({terminal} then c): the terminal stops following the shell
   arrows hjkl  move       PgUp/PgDn  page        g / G  top / bottom
   w / b        by word    0 / $      line start / end
   v or Space   select     V          select whole lines   Shift+arrows too
+  Ctrl+Shift+Up/Down      select 5 lines at a time
   y or Enter   copy and leave (also to your computer's clipboard)
   / text       search up (older)     n / N   next up / next down
   q or Esc     leave
@@ -225,6 +234,7 @@ export class App {
     this.input = input;
     this.output = output || NULL_OUT;
     this.attached = !!output; // is a real terminal showing us?
+    this.old = false; // the code on disk is newer than the code we run
     this.session = session; // { name, detach() } when running as a background session
     this.onExit = null; // replaces process.exit (the session server uses it)
     this.scr = new Screen((s) => this.output.write(s));
@@ -321,6 +331,7 @@ export class App {
     this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
     this.explorer.marks.poll(true);
+    this.checkCode(true);
     clearTimeout(this.detectTimer);
     this.detectTimer = setTimeout(() => {
       if (this.kbd === 'detecting') {
@@ -340,6 +351,7 @@ export class App {
     }
     this.output = NULL_OUT;
     this.attached = false;
+    this.endDrag();
     this.chord = null;
     this.pair = null;
     this.prompt = null;
@@ -385,7 +397,17 @@ export class App {
     }
   }
 
+  // After an update a running session keeps its old code: say so, once when
+  // it is noticed or on coming back, and in the title bar all the time.
+  checkCode(remind = false) {
+    const was = this.old;
+    this.old = !!this.session?.isOld?.();
+    if (this.old && (!was || remind)) this.flash('Asciide was updated, this session still runs the old version   F1 > Restart');
+    if (this.old !== was) this.requestRender();
+  }
+
   autoRefresh() {
+    if (this.attached) this.checkCode();
     if (!this.attached || !this.sidebar || this.sideView === 'git' || this.textIn) return;
     this.explorer.marks.poll();
     if (this.explorer.refresh()) {
@@ -421,7 +443,10 @@ export class App {
       fs.appendFileSync(this.keylog, JSON.stringify({ name, ctrl, alt, shift, legacy, enhanced, raw, kbd: this.kbd }) + '\n');
     }
     if (k.response) return this.onResponse(k);
-    if (k.name === 'mouse') return this.onMouse(k.mouse);
+    if (k.name === 'mouse') {
+      this.onMouse(k.mouse);
+      return this.requestRender();
+    }
     if (this.textIn) {
       const ti = this.textIn;
       if (!ti.onKey?.(k)) {
@@ -548,6 +573,8 @@ export class App {
       case 'editor.addComment': return ed((x) => x.comment('add'));
       case 'editor.removeComment': return ed((x) => x.comment('remove'));
       case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
+      case 'editor.selectUp': return ed((x) => x.selectRows(-5));
+      case 'editor.selectDown': return ed((x) => x.selectRows(5));
       case 'editor.complete': return this.complete(d, true);
     }
   }
@@ -746,14 +773,27 @@ export class App {
     return null;
   }
 
+  endDrag() {
+    clearInterval(this.drag?.timer);
+    this.drag = null;
+  }
+
+  // 1 for a click, 2 for a double click, 3 for a triple one, then 1 again.
+  clickCount(m) {
+    const c = this.lastClick;
+    const again = c && c.x === m.x && c.y === m.y && Date.now() - c.at < 500;
+    this.lastClick = { x: m.x, y: m.y, at: Date.now(), n: again ? (c.n % 3) + 1 : 1 };
+    return this.lastClick.n;
+  }
+
   onMouse(m) {
-    if (this.textIn || this.prompt || this.searchOpen || this.palette) return;
+    if (this.textIn || this.prompt || this.searchOpen || this.palette) return this.endDrag();
     if (m.wheel) return this.mouseWheel(m);
     if (!m.move && !m.release) this.pair = null; // a click cancels a pending Ctrl+K
     if (m.button !== 0 && !m.release) return; // left button only
     const drag = this.drag;
     if (m.release) {
-      this.drag = null;
+      this.endDrag();
       if (drag?.kind === 'term' && this.copy?.anchor) {
         const text = this.copy.selectedText();
         this.copy = null;
@@ -764,7 +804,24 @@ export class App {
       }
       return;
     }
-    if (m.move) return drag ? this.mouseDrag(drag, m) : undefined;
+    if (m.move) {
+      if (!drag || (!drag.moved && m.x === drag.x && m.y === drag.y)) return;
+      drag.moved = true;
+      this.mouseDrag(drag, m);
+      // Held above or below the pane: keep scrolling, as no more events come.
+      clearInterval(drag.timer);
+      if (m.y < drag.rect.y || m.y >= drag.rect.y + drag.rect.h) {
+        drag.timer = setInterval(() => {
+          this.safe(() => this.mouseDrag(drag, m));
+          this.requestRender();
+        }, 50);
+        drag.timer.unref?.();
+      }
+      return;
+    }
+    this.endDrag();
+    this.comp = null;
+    const clicks = this.clickCount(m);
     const p = this.paneAt(m.x, m.y);
     if (!p) return;
     const row = m.y - p.rect.y;
@@ -787,8 +844,10 @@ export class App {
       else this.focusEditor();
       const d = this.curDoc();
       if (!d || row < 0 || row >= p.rect.h) return;
-      this.drag = { kind: 'editor', rect: p.rect };
+      this.drag = { kind: 'editor', rect: p.rect, x: m.x, y: m.y, on: d };
       this.mouseToDoc(d, p.rect, m, m.shift);
+      if (clicks === 2) d.selectWord();
+      else if (clicks === 3) d.selectLine();
       return;
     }
     if (p.other) this.otherTermPane();
@@ -796,7 +855,13 @@ export class App {
     const t = this.curTerm();
     if (!t || row < 0 || row >= p.rect.h) return;
     this.copy = null;
-    this.drag = { kind: 'term', rect: p.rect, start: { x: Math.min(col, t.cols - 1), y: t.viewTop + row } };
+    const start = { x: Math.max(0, Math.min(col, t.cols - 1)), y: t.viewTop + row };
+    this.drag = { kind: 'term', rect: p.rect, start, x: m.x, y: m.y, on: t };
+    if (clicks > 1) {
+      this.copy = new CopyMode(t);
+      if (clicks === 2) this.copy.selectWord(start);
+      else this.copy.selectLine(start);
+    }
   }
 
   // Place the cursor at the mouse in a file window (extend = keep the anchor).
@@ -817,14 +882,14 @@ export class App {
     const r = drag.rect;
     if (drag.kind === 'editor') {
       const d = this.curDoc();
-      if (!d) return;
+      if (!d || d !== drag.on) return this.endDrag();
       if (!d.anchor) d.anchor = { cy: d.cy, cx: d.cx };
       this.mouseToDoc(d, r, { x: m.x, y: Math.max(r.y - 1, Math.min(r.y + r.h, m.y)) }, true);
       if (d.anchor.cy === d.cy && d.anchor.cx === d.cx) d.anchor = null;
       return;
     }
     const t = this.curTerm();
-    if (!t) return;
+    if (!t || t !== drag.on) return this.endDrag();
     if (!this.copy) {
       this.copy = new CopyMode(t);
       this.copy.anchor = { ...drag.start };
@@ -844,9 +909,12 @@ export class App {
       const d = p.other ? this.wins[p.idx] : this.curDoc();
       if (!d) return;
       d.top = Math.max(0, Math.min(d.lines.length - 1, d.top + n));
-      d.cy = Math.max(d.top, Math.min(d.top + p.rect.h - 1, d.lines.length - 1, d.cy));
+      // The cursor stays on screen; a selection stays while its end does.
+      const cy = Math.max(d.top, Math.min(d.top + p.rect.h - 1, d.lines.length - 1, d.cy));
+      if (cy === d.cy) return;
+      d.cy = cy;
       d.setX(Math.min(d.cx, d.line().length));
-      d.anchor = null;
+      if (this.drag?.on !== d) d.anchor = null;
     } else {
       const t = this.terms[p.idx];
       if (!t) return;
@@ -1717,6 +1785,75 @@ export class App {
     else if (this.focus === 'explorer') this.setFocus(this.prevFocus === 'explorer' ? 'editor' : this.prevFocus);
   }
 
+  askRestart() {
+    if (!this.session?.restart) return this.flash('! Asciide runs without a session here (--no-server): quit and start it again');
+    const shells = this.terms.filter(Boolean).length;
+    const what = shells ? `Programs in the ${shells === 1 ? 'shell' : `${shells} shells`} stop; f` : 'F';
+    this.ask(`Restart Asciide? ${what}iles stay open, unsaved text too   y yes   n no`, (k) => {
+      if (k.name === 'y') {
+        try {
+          this.session.restart();
+        } catch (e) {
+          this.flash(`! not restarted, could not keep the open files: ${e.message}`);
+        }
+        return true;
+      }
+      return k.name === 'n' || k.name === 'escape';
+    });
+  }
+
+  // What a restart brings back: files (with unsaved text), shells by number
+  // (new ones) and the layout.
+  snapshot() {
+    const docs = this.wins.map((d) => {
+      if (!d || d.readOnly) return null;
+      const { file, title, eol, cy, cx, top, dirty } = d;
+      return { file, title, eol, cy, cx, top, dirty, text: dirty || !file ? d.lines.join('\n') : null };
+    });
+    const { winIdx, termIdx, panes, focus, sidebar, panel, panelMax, panelRatio } = this;
+    return { docs, shells: this.terms.map(Boolean), winIdx, termIdx, panes, focus, sidebar, panel, panelMax, panelRatio };
+  }
+
+  restoreSnapshot(s) {
+    const lost = [];
+    s.docs.forEach((w, i) => {
+      if (!w) return;
+      let d;
+      try {
+        d = w.file ? Doc.load(w.file) : new Doc({ title: w.title });
+      } catch {
+        if (w.text === null) return void lost.push(w.title);
+        d = new Doc({ file: w.file, title: w.title }); // gone from disk, but we have the text
+      }
+      if (w.text !== null) {
+        // Text that was unsaved wins, even where the file cannot be edited now.
+        if (d.readOnly) d = new Doc({ file: w.file, title: w.title });
+        d.setText(w.text);
+        d.eol = w.eol;
+        d.dirty = w.dirty;
+      }
+      d.cy = clamp(w.cy, 0, d.lines.length - 1);
+      d.setX(clamp(w.cx, 0, d.line().length));
+      d.top = clamp(w.top, 0, d.lines.length - 1);
+      if (d.file === configPath()) d.onSave = () => this.applyConfig(loadConfig(d.file));
+      this.wins[i] = d;
+      this.lspFor(d);
+    });
+    s.shells.forEach((on, i) => {
+      if (on && !this.terms[i]) this.newTerminal(i);
+      else if (!on && this.terms[i]) {
+        this.terms[i].dispose();
+        this.terms[i] = null;
+      }
+    });
+    const { winIdx, termIdx, panes, focus, sidebar, panel, panelMax, panelRatio } = s;
+    Object.assign(this, { winIdx, termIdx, panes, sidebar, panel, panelMax, panelRatio });
+    if (!this.wins[winIdx]) this.winIdx = Math.max(0, this.wins.findIndex(Boolean));
+    if (this.panes.editor?.other === this.winIdx) this.panes.editor = null;
+    this.setFocus(focus);
+    this.flash(lost.length ? `! restarted, but could not open ${lost.join(', ')} again` : 'restarted');
+  }
+
   askQuit() {
     const dirty = this.wins.filter((d) => d?.dirty).length;
     const shells = this.terms.filter(Boolean).length;
@@ -1782,6 +1919,7 @@ export class App {
       { label: 'Settings: Choose colour theme', keys: 'Ctrl+K Ctrl+T', run: () => this.chooseTheme() },
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
       { label: 'Asciide: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
+      { label: 'Asciide: Restart (run the newest version, keep files open)', keys: '', run: () => this.askRestart() },
       { label: 'Asciide: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },
     ];
   }
@@ -1897,6 +2035,7 @@ export class App {
     let x = s.text(0, 0, ' ASCIIDE ', T.brand);
     x += s.text(x, 0, ` ${SHORT_TAG}`, T.bar);
     if (this.session && W > 60) x += s.text(x + 2, 0, `[${this.session.name}]`, T.barKey) + 2;
+    if (this.old && W > 60) x += s.text(x + 1, 0, ' OLD VERSION: F1 > Restart ', T.chord) + 1;
     if (Date.now() - this.branch.at > 3000) this.branch = { at: Date.now(), name: gitBranch(this.cwd) };
     const git = this.branch.name ? `  git:${this.branch.name}` : '';
     const room = W - x - 3;

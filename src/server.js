@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { App } from './app.js';
-import { sockPath, readMessages, send, connect } from './session.js';
+import { watchCode } from './build.js';
+import { sockPath, readMessages, send, connect, restartPath } from './session.js';
 
 // The background half of a session. It owns the shells and open windows and
 // keeps them alive while no terminal is attached; one client at a time
@@ -9,6 +10,7 @@ import { sockPath, readMessages, send, connect } from './session.js';
 
 export async function runServer(name, cwd) {
   const started = Date.now();
+  const code = watchCode();
   process.env.ASCIIDE_SESSION = name; // shells started here know which session they are in
   const app = new App({ cwd, input: null, output: null });
   let client = null;
@@ -34,7 +36,14 @@ export async function runServer(name, cwd) {
     }
   };
 
-  app.session = { name, detach: () => drop('detached') };
+  // Leave the open files for the next server, then go; the client starts it.
+  const restart = () => {
+    fs.writeFileSync(restartPath(name), JSON.stringify(app.snapshot()), { mode: 0o600 });
+    drop('restart');
+    app.exit(0);
+  };
+
+  app.session = { name, detach: () => drop('detached'), restart, isOld: code.isOld };
   app.onExit = (code) => {
     if (client) {
       send(client, { t: 'bye', reason: code ? 'crashed' : 'quit' });
@@ -67,6 +76,7 @@ export async function runServer(name, cwd) {
           cwd,
           pid: process.pid,
           started,
+          stamp: code.stamp,
           attached: !!client,
           shells: app.terms.filter(Boolean).length,
           windows: app.wins.filter(Boolean).length,
@@ -107,4 +117,23 @@ export async function runServer(name, cwd) {
     await listen();
   }
   app.boot(80, 24);
+
+  const file = restartPath(name);
+  let saved = null;
+  try {
+    saved = fs.readFileSync(file, 'utf8');
+  } catch {
+    /* a normal start */
+  }
+  if (saved !== null) {
+    try {
+      app.restoreSnapshot(JSON.parse(saved));
+      fs.unlinkSync(file);
+    } catch (e) {
+      // Keep what it holds (unsaved text), out of the way of the next start.
+      fs.renameSync(file, `${file}.failed`);
+      app.flash(`! could not bring the open files back; they are in ${file}.failed`);
+      process.stderr.write(`restart: ${e?.stack || e}\n`);
+    }
+  }
 }

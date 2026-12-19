@@ -47,7 +47,7 @@ function launch(args) {
 const SESSION = `e2e-${process.pid}`;
 // The themes scenario saves settings: give it a file of its own.
 if (scenarioName === 'themes') process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
-if (scenarioName !== 'persist') launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -294,6 +294,40 @@ const scenarios = {
     launch(['attach', SESSION]);
     await sleep(1500);
     expect('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
+  },
+
+  async restart() {
+    // An update while a session runs: it says so and restarts into the new code.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-restart-'));
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'first line\n');
+    launch(['-s', SESSION, path.join(dir, 'a.txt')]);
+    await sleep(5000);
+    await type('unsaved-', 500);
+    expect('no notice while up to date', (t) => !t.includes('OLD VERSION'));
+    const probe = path.join(root, 'src', 'zz-e2e-probe.js');
+    fs.writeFileSync(probe, '// left by test/drive.mjs restart; safe to delete\n');
+    try {
+      await sleep(3000);
+      snap('after an update');
+      expect('the title bar says the session is old', (t) => t.includes('OLD VERSION'));
+      await send('\x1bOP', 400);
+      await type('restart', 400);
+      await send(keys.enter, 400);
+      expect('it asks first', (t) => t.includes('Restart Asciide?'));
+      await send('y', 6000);
+      snap('restarted');
+      expect('the notice is gone', (t) => !t.includes('OLD VERSION') && t.includes(`[${SESSION}]`));
+      expect('unsaved text is back', (t) => t.includes('unsaved-first line') && t.includes('a.txt*'));
+      await send(keys.altT, 200);
+      await send('1', 300);
+      await type('echo new-shell\r', 2000);
+      expect('the new shell takes input', (t) => t.includes('new-shell'));
+    } finally {
+      fs.unlinkSync(probe);
+      await send(keys.altQ, 300);
+      await send('y', 1500);
+    }
+    expect('quitting still works', () => exited && exited.exitCode === 0);
   },
 
   async split() {

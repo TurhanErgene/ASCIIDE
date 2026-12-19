@@ -39,6 +39,7 @@ export const STEPS = [
   ['Ctrl+R', is('r', { ctrl: true }), 'regex in search / shell history'],
   ['Shift+Right', is('right', { shift: true }), 'select'],
   ['Shift+Down', is('down', { shift: true }), 'select lines'],
+  ['Ctrl+Shift+Down', is('down', { ctrl: true, shift: true }), 'select 5 lines'],
   ['Ctrl+Left', is('left', { ctrl: true }), 'word left'],
   ['Ctrl+Shift+Right', is('right', { ctrl: true, shift: true }), 'select a word'],
   ['Ctrl+Home', is('home', { ctrl: true }), 'top of file'],

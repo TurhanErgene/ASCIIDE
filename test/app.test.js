@@ -786,6 +786,103 @@ test('mouse: click places the editor cursor, drag selects', () => {
   assert.equal(d.selText(), 'line');
 });
 
+function mouseApp(text) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-mouse-'));
+  fs.writeFileSync(path.join(dir, 'a.txt'), text);
+  const app = makeApp('legacy', dir);
+  app.openFile(path.join(dir, 'a.txt'));
+  app.renderNow();
+  const r = inner(app.layout().editor);
+  const d = app.curDoc();
+  const x0 = r.x + String(d.lines.length).length + 4;
+  const ev = (b, col, row, up) => press(app, `\x1b[<${b};${x0 + col + 1};${r.y + row + 1}${up ? 'm' : 'M'}`);
+  return { app, d, r, ev };
+}
+
+test('mouse: every mouse event redraws the screen', () => {
+  const { app, ev } = mouseApp('hello world\n');
+  let draws = 0;
+  app.requestRender = () => draws++;
+  ev(0, 2, 0);
+  ev(32, 5, 0);
+  ev(0, 5, 0, true);
+  ev(65, 5, 0);
+  assert.equal(draws, 4);
+});
+
+test('mouse: double click selects a word, triple click a line', () => {
+  const { d, ev } = mouseApp('hello big_word, x\nsecond\n');
+  const click = () => (ev(0, 8, 0), ev(0, 8, 0, true));
+  click();
+  assert.equal(d.selText(), '');
+  click();
+  assert.equal(d.selText(), 'big_word');
+  click();
+  assert.equal(d.selText(), 'hello big_word, x\n');
+  click();
+  assert.equal(d.selText(), '');
+});
+
+test('mouse: a drag held below the pane keeps scrolling until let go', async () => {
+  const { app, d, r, ev } = mouseApp(Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n'));
+  app.requestRender = () => app.renderNow();
+  app.attached = true;
+  ev(0, 0, 2);
+  ev(32, 3, r.h);
+  const at = d.cy;
+  for (let i = 0; i < 100 && d.cy < at + 2; i++) await new Promise((res) => setTimeout(res, 50));
+  assert.ok(d.cy >= at + 2, `moved on from ${at} to ${d.cy}`);
+  ev(0, 3, r.h, true);
+  const end = d.cy;
+  await new Promise((res) => setTimeout(res, 150));
+  assert.equal(d.cy, end);
+  assert.equal(d.anchor.cy, 2);
+  clearInterval(app.watchTimer);
+});
+
+test('Ctrl+Shift+Down / Up select five lines at a time', () => {
+  const { app, d } = mouseApp(Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n'));
+  press(app, '\x1b[1;6B', '\x1b[1;6B');
+  assert.deepEqual([d.anchor.cy, d.cy], [0, 10]);
+  press(app, '\x1b[1;6A');
+  assert.deepEqual([d.anchor.cy, d.cy], [0, 5]);
+});
+
+test('a restart brings back files, unsaved text, shells and layout', () => {
+  const { app, d } = mouseApp('one\r\ntwo\r\nthree');
+  d.gotoLine(2, 3);
+  d.insertText('X');
+  const snap = JSON.parse(JSON.stringify(app.snapshot()));
+  const next = new App({ cwd: app.cwd, input: {}, output: { write() {}, columns: 120, rows: 40 } });
+  next.requestRender = () => {};
+  next.makeTerm = () => fakeTerm('new');
+  next.newTerminal(0);
+  next.restoreSnapshot(snap);
+  const e = next.wins[app.winIdx];
+  assert.deepEqual([e.file, e.lines, e.eol, e.dirty, e.cy, e.cx], [d.file, ['one', 'twXo', 'three'], '\r\n', true, 1, 3]);
+  assert.deepEqual(next.terms.map(Boolean), app.terms.map(Boolean));
+  assert.deepEqual([next.focus, next.curDoc()], ['editor', e]);
+  assert.equal(next.wins.filter(Boolean).length, 1, 'the read-only help window is not kept');
+});
+
+test('an old session says so, and knows when the code is the same again', async () => {
+  const { watchCode } = await import('../src/build.js');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-code-'));
+  const f = path.join(dir, 'x.js');
+  fs.writeFileSync(f, 'a');
+  const w = watchCode(dir);
+  assert.equal(w.isOld(), false);
+  fs.writeFileSync(f, 'bb');
+  assert.equal(w.isOld(), true);
+  fs.writeFileSync(f, 'a');
+  fs.utimesSync(f, 1, 1);
+  assert.equal(w.isOld(), false);
+  const app = makeApp('legacy');
+  app.session = { name: 's', detach() {}, isOld: () => true };
+  app.checkCode();
+  assert.match(app.note.text, /still runs the old version/);
+});
+
 test('the explorer picks up files added or moved outside Asciide', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-watch-'));
   fs.mkdirSync(path.join(dir, 'xor'));
