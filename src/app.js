@@ -18,7 +18,7 @@ import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitMarks, GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
-import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup } from './keybindings.js';
+import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
@@ -98,6 +98,9 @@ VS Code keys
 Editing (VS Code keys)
   Alt+Up/Down        move line(s)          Alt+Shift+Up/Down  copy line(s)
   Ctrl+Shift+K       delete line(s)        Ctrl+/             comment / uncomment
+  Ctrl+K Ctrl+C      comment line(s)       Ctrl+K Ctrl+U      uncomment line(s)
+  Ctrl+K Ctrl+K      delete line(s), for terminals that send Ctrl+Shift+K as
+                     Ctrl+K. After Ctrl+K a plain C or U works too; Esc cancels
   Ctrl+D             select word, then its next match
   F1 > "Help: List all key bindings" shows every key; change any of them
   with "keybindings" in the settings file.
@@ -237,6 +240,7 @@ export class App {
     this.panel = true;
     this.panelMax = false;
     this.chord = null; // pending T / W prefix
+    this.pair = null; // first key of a pending pair such as Ctrl+K Ctrl+C
     this.palette = null;
     this.prompt = null;
     this.textIn = null; // one-line input in the status bar
@@ -304,6 +308,7 @@ export class App {
     this.output = out;
     this.attached = true;
     this.chord = null;
+    this.pair = null;
     out.write(ENTER_SCREEN + (this.cfg?.mouse === false ? '' : MOUSE_ON));
     this.kbd = 'detecting';
     this.scr.resize(out.columns || 80, out.rows || 24);
@@ -329,6 +334,7 @@ export class App {
     this.output = NULL_OUT;
     this.attached = false;
     this.chord = null;
+    this.pair = null;
     this.prompt = null;
   }
 
@@ -438,6 +444,8 @@ export class App {
       }
     } else if (this.chord) {
       this.onChordKey(k);
+    } else if (this.pair) {
+      this.onSecondKey(k);
     } else {
       if (!this.vscodeKey(k)) {
         const p = this.matchPrefix(k);
@@ -453,7 +461,15 @@ export class App {
   // Key bindings from keybindings.js and the settings. True when a key ran
   // a command.
   vscodeKey(k) {
-    const cmds = this.bindings && lookup(this.bindings, k);
+    if (!this.bindings) return false;
+    if (!this.inShell()) {
+      this.pair = startsPair(this.bindings, k, (cmds) => this.applies(cmds));
+      if (this.pair) {
+        this.comp = null;
+        return true;
+      }
+    }
+    const cmds = lookup(this.bindings, k);
     if (!cmds) return false;
     for (const name of cmds) {
       if (!this.bindingApplies(COMMANDS[name].when)) continue;
@@ -462,6 +478,21 @@ export class App {
       return !(name === 'view.redraw' && this.inShell());
     }
     return false;
+  }
+
+  // The key after the first of a pair. One that is not bound cancels the pair
+  // and does nothing else.
+  onSecondKey(k) {
+    const first = this.pair;
+    this.pair = null;
+    const name = lookupSecond(this.bindings, first, k)?.find((c) => this.bindingApplies(COMMANDS[c].when));
+    if (name) return this.runCommand(name);
+    if (k.name === 'escape') return;
+    this.flash(`${bindingLabel(first)} then ${keyLabel(k)}: nothing bound to that`);
+  }
+
+  applies(cmds) {
+    return cmds.some((c) => this.bindingApplies(COMMANDS[c].when));
   }
 
   bindingApplies(when) {
@@ -506,7 +537,9 @@ export class App {
       case 'editor.copyLineUp': return ed((x) => x.copyLines(-1));
       case 'editor.copyLineDown': return ed((x) => x.copyLines(1));
       case 'editor.deleteLine': return ed((x) => x.deleteLines());
-      case 'editor.toggleComment': return ed((x) => x.toggleComment());
+      case 'editor.toggleComment': return ed((x) => x.comment());
+      case 'editor.addComment': return ed((x) => x.comment('add'));
+      case 'editor.removeComment': return ed((x) => x.comment('remove'));
       case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
       case 'editor.complete': return this.complete(d, true);
     }
@@ -529,6 +562,7 @@ export class App {
       'Settings example:',
       '  "keybindings": {',
       '    "ctrl+shift+d": "editor.copyLineDown",',
+      '    "ctrl+k ctrl+d": "editor.copyLineDown",   (two keys, one after the other)',
       '    "alt+up": null',
       '  }',
       '',
@@ -708,6 +742,7 @@ export class App {
   onMouse(m) {
     if (this.textIn || this.prompt || this.searchOpen || this.palette) return;
     if (m.wheel) return this.mouseWheel(m);
+    if (!m.move && !m.release) this.pair = null; // a click cancels a pending Ctrl+K
     if (m.button !== 0 && !m.release) return; // left button only
     const drag = this.drag;
     if (m.release) {
@@ -1797,7 +1832,7 @@ export class App {
     if (this.searchOpen) cursor = this.search.render(scr);
     else if (this.palette) cursor = this.palette.render(scr);
     else if (this.textIn) cursor = statusCursor;
-    else if (this.prompt || this.chord) cursor = null;
+    else if (this.prompt || this.chord || this.pair) cursor = null;
     scr.flush(cursor);
   }
 
@@ -1961,6 +1996,17 @@ export class App {
     return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('s')} split ${K('o')} other ${K('<')}${K('>')} cycle ${K('e')} explorer ${K('esc')}`);
   }
 
+  // What can follow the first key of a pair; each command once, by the
+  // shortest key that runs it.
+  pairHint(first) {
+    const keys = new Map();
+    for (const [key, cmds] of pairsFrom(this.bindings, first)) {
+      const c = cmds.find((x) => this.bindingApplies(COMMANDS[x].when));
+      if (c && !(keys.get(c)?.length <= key.length)) keys.set(c, key);
+    }
+    return [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`).join('   ') + `   ${K('esc')} cancel`;
+  }
+
   context() {
     if (this.focus === 'terminal') {
       const t = this.curTerm();
@@ -2020,6 +2066,11 @@ export class App {
     if (this.chord) {
       const x = s.text(0, y, ` ${this.key(this.chord.what)} > `, T.chord);
       this.drawHint(x + 1, y, W - x - 2, this.chordHint(this.chord));
+      return;
+    }
+    if (this.pair) {
+      const x = s.text(0, y, ` ${bindingLabel(this.pair)} > `, T.chord);
+      this.drawHint(x + 1, y, W - x - 2, this.pairHint(this.pair));
       return;
     }
     const badge =

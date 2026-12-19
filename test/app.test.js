@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseOne } from '../src/input.js';
 import { App } from '../src/app.js';
 import { inner } from '../src/ui.js';
+import { normalizeKey } from '../src/keybindings.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Never read the real user's settings in tests.
@@ -599,8 +600,10 @@ test('VS Code editing keys: move, copy, delete lines, comment, select next match
   press(app, '\x1b[1;4B'); // Alt+Shift+Down
   assert.deepEqual(d.lines.slice(0, 3), ['one', 'one', 'two'], 'Alt+Shift+Down copies it');
   assert.equal(d.cy, 1);
-  press(app, '\x0b'); // Ctrl+K from a classic terminal = Ctrl+Shift+K
-  assert.deepEqual(d.lines.slice(0, 2), ['one', 'two'], 'Ctrl+Shift+K deletes the line');
+  press(app, '\x0b'); // a classic terminal sends this for Ctrl+K and Ctrl+Shift+K
+  assert.equal(d.lines.length, 6, 'one Ctrl+K deletes nothing');
+  press(app, '\x0b');
+  assert.deepEqual(d.lines.slice(0, 2), ['one', 'two'], 'Ctrl+K Ctrl+K deletes the line');
   press(app, '\x1f'); // Ctrl+/
   assert.equal(d.lines[1], '# two', 'Ctrl+/ comments');
   press(app, '\x1f');
@@ -611,6 +614,120 @@ test('VS Code editing keys: move, copy, delete lines, comment, select next match
   press(app, '\x04');
   assert.equal(d.cy, 3, 'then its next match');
   assert.equal(d.selText(), 'one');
+});
+
+// A legacy and a kitty terminal's bytes for the same keys.
+const LEGACY = { k: '\x0b', c: '\x03', u: '\x15', esc: '\x1b' };
+const KITTY = { k: '\x1b[107;5u', c: '\x1b[99;5u', u: '\x1b[117;5u', esc: '\x1b[27u' };
+
+function pyApp(kbd, text) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-pair-'));
+  fs.writeFileSync(path.join(dir, 'a.py'), text);
+  const app = makeApp(kbd, dir);
+  app.openFile(path.join(dir, 'a.py'));
+  return { app, d: app.curDoc() };
+}
+const statusLine = (app) => {
+  const seen = [];
+  const { text } = app.scr;
+  app.scr.text = (x, y, s, ...rest) => {
+    if (y === app.scr.rows - 1) seen.push(s);
+    return text.call(app.scr, x, y, s, ...rest);
+  };
+  app.renderNow();
+  app.scr.text = text;
+  return seen.join('');
+};
+
+for (const [kbd, K] of [['legacy', LEGACY], ['kitty', KITTY]]) {
+  test(`${kbd}: Ctrl+K Ctrl+C comments, Ctrl+K Ctrl+U uncomments`, () => {
+    const { app, d } = pyApp(kbd, 'one\n  two\n\n    three\nfour\n');
+    const before = d.lines.slice();
+    d.cx = 2;
+    press(app, K.k);
+    assert.deepEqual(d.lines, before, 'Ctrl+K alone changes nothing');
+    assert.match(statusLine(app), /Ctrl\+K > .*C comment.*U uncomment.*Ctrl\+K delete/, 'the status bar shows it waiting');
+    press(app, K.c);
+    assert.equal(d.lines[0], '# one');
+    assert.equal(d.cx, 4, 'the cursor stays on its text');
+    assert.doesNotMatch(statusLine(app), /Ctrl\+K >/);
+    press(app, K.k, K.c);
+    assert.equal(d.lines[0], '# # one', 'always adds, unlike Ctrl+/');
+    press(app, K.k, K.u, K.k, K.u);
+    assert.equal(d.lines[0], 'one');
+    assert.equal(d.cx, 2);
+    const undo = d.undoStack.length;
+    press(app, K.k, K.u);
+    assert.deepEqual(d.lines, before, 'nothing to uncomment');
+    assert.equal(d.undoStack.length, undo);
+
+    // several lines, with the plain letter as the second key
+    d.anchor = { cy: 1, cx: 1 };
+    d.cy = 4; d.cx = 0; // the last line is not really selected
+    press(app, K.k, 'c');
+    assert.deepEqual(d.lines, ['one', '  # two', '', '  #   three', 'four', '']);
+    assert.ok(d.selRange(), 'the lines stay selected');
+    press(app, K.k, 'U'); // Caps Lock
+    assert.deepEqual(d.lines, before);
+    d.lines[1] = '  # two';
+    press(app, K.k, K.u);
+    assert.deepEqual(d.lines, before, 'lines without a comment are left alone');
+  });
+
+  test(`${kbd}: Esc, an unknown key, a paste or a click cancels Ctrl+K`, () => {
+    const { app, d } = pyApp(kbd, 'one\ntwo\n');
+    const before = d.lines.slice();
+    for (const second of [K.esc, 'z', '\r', '\x1b[A', '\x1b[200~c\x1b[201~', '\x1b[<0;60;3M']) {
+      press(app, K.k);
+      assert.equal(app.pair, 'ctrl+k');
+      press(app, second);
+      assert.equal(app.pair, null);
+      assert.deepEqual(d.lines, before, JSON.stringify(second));
+    }
+    app.focusEditor();
+    press(app, 'c');
+    assert.ok(d.lines.some((l) => l.includes('c')), 'typing works again');
+  });
+
+  test(`${kbd}: in a shell Ctrl+K goes to the shell`, () => {
+    const { app, d } = pyApp(kbd, 'one\n');
+    app.applyConfig({ cfg: { ...app.cfg, keybindings: { 'ctrl+k ctrl+b': 'view.toggleSidebar' } } });
+    app.selectTerminal(0);
+    press(app, K.k, K.c);
+    assert.equal(app.pair, null);
+    assert.deepEqual(app.terms[0].sent, ['\x0b', '\x03']);
+    assert.equal(d.lines[0], 'one');
+  });
+}
+
+test('kitty: Ctrl+Shift+K still deletes the line at once', () => {
+  const { app, d } = pyApp('kitty', 'one\ntwo\n');
+  press(app, '\x1b[107;6u');
+  assert.deepEqual(d.lines, ['two', '']);
+});
+
+test('two-key bindings in the settings', () => {
+  const { app, d } = pyApp('legacy', 'one\ntwo\n');
+  const set = (keybindings) => app.applyConfig({ cfg: { ...app.cfg, keybindings } });
+  set({ 'Ctrl + K  Ctrl+D': 'editor.copyLineDown', 'ctrl+k ctrl+c': null, 'ctrl+d x': 'editor.deleteLine' });
+  press(app, '\x0b', '\x04');
+  assert.deepEqual(d.lines, ['one', 'one', 'two', '']);
+  press(app, '\x0b', '\x03');
+  assert.equal(d.lines[1], 'one', 'null frees a pair');
+  press(app, '\x04', 'x');
+  assert.deepEqual(d.lines, ['one', 'two', ''], 'a pair wins over the single key it starts with');
+  app.showKeys();
+  assert.ok(app.curDoc().lines.some((l) => /Ctrl\+K Ctrl\+U\s+Uncomment line/.test(l)));
+  assert.ok(app.curDoc().lines.some((l) => /Ctrl\+K Ctrl\+D\s+Copy line/.test(l)));
+  app.closeWindow();
+  set({ 'ctrl+k': 'editor.copyLineDown' });
+  app.selectWindow(app.wins.indexOf(d));
+  press(app, '\x0b');
+  assert.equal(app.pair, null, 'binding Ctrl+K itself drops the default pairs');
+  assert.deepEqual(d.lines, ['one', 'two', 'two', '']);
+  assert.match(set({ 'ctrl+k ctrl+c x': 'editor.deleteLine' }), /cannot read the key/);
+  assert.equal(normalizeKey('Ctrl++ ctrl+C'), 'ctrl++ ctrl+c');
+  assert.equal(normalizeKey('shift + ctrl + k'), 'ctrl+shift+k');
 });
 
 test('key bindings can be changed in the settings, and listed', () => {

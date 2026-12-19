@@ -150,6 +150,19 @@ const scenarios = {
     snap('Ctrl+W passthrough: "echo keep dropme" ^W "word"');
     expect('Ctrl+W reached the shell as delete-word', (t) => /echo keep word\s/.test(t) && !t.includes('dropmeword'));
 
+    // Two-key bindings, in a file that is never saved.
+    await send('\x1bo', 300);
+    await type('editor.js', 300);
+    await send(keys.enter, 800);
+    await send('\x0b', 300);
+    snap('Ctrl+K pressed in the editor: waiting for the second key');
+    expect('status bar shows the pending Ctrl+K', (t) => t.includes(' Ctrl+K > '));
+    await send('\x03', 400);
+    expect('Ctrl+K Ctrl+C comments the line', (t) => t.includes('// import fs from'));
+    await send('\x0b', 200);
+    await send('\x15', 400);
+    expect('Ctrl+K Ctrl+U uncomments it', (t) => t.includes('import fs from') && !t.includes('// import fs from'));
+
     await send(keys.altQ, 300);
     snap('Alt+Q asks to quit');
     await send('y', 1500);

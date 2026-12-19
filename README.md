@@ -77,7 +77,10 @@ command palette, where *Help: List all key bindings* has the full list.
 **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Ctrl+C` / `X` /
 `V` copy, cut and paste, `Ctrl+F` find, `Ctrl+G` go to line, `Alt+Up` / `Down`
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
-`Ctrl+/` comment, `Ctrl+D` select the word and then its next match.
+`Ctrl+/` comment or uncomment, `Ctrl+K` `Ctrl+C` comment and `Ctrl+K` `Ctrl+U`
+uncomment the selected lines (plain `C` and `U` work too), `Ctrl+D` select the
+word and then its next match. Classic terminals cannot tell `Ctrl+Shift+K` from
+`Ctrl+K`; there, `Ctrl+K` `Ctrl+K` deletes the line.
 
 **Explorer:** arrows move, `Enter` opens, `a` new file (end with `/` for a
 folder), `r` rename, `d` delete (asks first, no trash), `y` copy path. Git
@@ -121,7 +124,7 @@ and errors appear too:
 `F1`, then *Settings: Open settings file*. It lives at
 `~/.config/asciide/config.json`, explains each option, and applies when you
 save: shell, colours, tab size, layout, hidden folders, language servers and
-your own keys. For example:
+your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
 
 ```jsonc
 {

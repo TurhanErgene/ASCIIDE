@@ -201,25 +201,33 @@ export class Doc {
   }
 
   // Add or remove the language's line comment on the selected lines.
-  toggleComment() {
+  // 'add' comments lines that are comments already once more, as VS Code does;
+  // 'remove' leaves lines without a comment alone.
+  comment(how = 'toggle') {
     const mark = this.lang?.line;
     if (!mark) return 'this file type has no line comments';
     const [a, b] = this.lineSpan();
     const filled = this.lines.slice(a, b + 1).filter((l) => l.trim());
-    if (!filled.length || !this.edit('comment')) return null;
-    const off = filled.every((l) => l.trimStart().startsWith(mark));
+    const has = (l) => l.trimStart().startsWith(mark);
+    if (!filled.length) return null;
+    if (how === 'remove' && !filled.some(has)) return 'no line comment to remove here';
+    if (!this.edit(how === 'toggle' ? 'comment' : `${how}Comment`)) return null;
+    const off = how === 'toggle' ? filled.every(has) : how === 'remove';
     const ind = Math.min(...filled.map((l) => l.length - l.trimStart().length));
     for (let i = a; i <= b; i++) {
       const l = this.lines[i];
-      if (!l.trim()) continue;
+      if (!l.trim() || (off && !has(l))) continue;
+      const at = off ? l.indexOf(mark) : ind;
       if (off) {
-        const j = l.indexOf(mark);
-        const rest = l.slice(j + mark.length);
-        this.lines[i] = l.slice(0, j) + (rest.startsWith(' ') ? rest.slice(1) : rest);
-      } else this.lines[i] = l.slice(0, ind) + mark + ' ' + l.slice(ind);
+        const rest = l.slice(at + mark.length);
+        this.lines[i] = l.slice(0, at) + (rest.startsWith(' ') ? rest.slice(1) : rest);
+      } else this.lines[i] = l.slice(0, at) + mark + ' ' + l.slice(at);
+      // The cursor and the selection stay on the same text.
+      const moved = (x) => (x > at ? Math.max(at, x + this.lines[i].length - l.length) : x);
+      if (this.anchor?.cy === i) this.anchor.cx = moved(this.anchor.cx);
+      if (this.cy === i) this.cx = moved(this.cx);
     }
-    if (this.anchor) this.anchor.cx = Math.min(this.anchor.cx, this.lines[this.anchor.cy].length);
-    this.setX(Math.min(this.cx, this.line().length));
+    this.setX(this.cx);
     this.hlFrom = 0;
     return null;
   }

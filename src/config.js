@@ -61,7 +61,8 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // "mouse": true,
 
   // Your own key bindings: key -> command, or null to free a key. F1, then
-  // "Help: List all key bindings" shows every key and command.
+  // "Help: List all key bindings" shows every key and command. Two keys
+  // pressed one after the other work too: "ctrl+k ctrl+d".
   // "keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null },
 
   // Language servers for completions and errors, by language. Leave out to
