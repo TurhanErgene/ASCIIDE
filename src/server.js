@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { App } from './app.js';
 import { watchCode } from './build.js';
-import { sockPath, readMessages, send, connect, restartPath } from './session.js';
+import { addFolder } from './recent.js';
+import { sockPath, readMessages, send, connect, restartPath, sessionList, freeNumber } from './session.js';
 
 // The background half of a session. It owns the shells and open windows and
 // keeps them alive while no terminal is attached; one client at a time
@@ -20,8 +21,9 @@ export async function runServer(name, cwd) {
     const c = client;
     if (!c) return;
     client = null;
+    addFolder(cwd);
     app.detachTTY(); // the client's terminal gets its screen back first
-    send(c, { t: 'bye', reason });
+    send(c, { t: 'bye', reason, id: app.session.id });
     c.end();
   };
 
@@ -38,14 +40,15 @@ export async function runServer(name, cwd) {
 
   // Leave the open files for the next server, then go; the client starts it.
   const restart = () => {
-    fs.writeFileSync(restartPath(name), JSON.stringify(app.snapshot()), { mode: 0o600 });
+    fs.writeFileSync(restartPath(name), JSON.stringify({ ...app.snapshot(), id: app.session.id }), { mode: 0o600 });
     drop('restart');
     app.exit(0);
   };
 
-  app.session = { name, detach: () => drop('detached'), restart, isOld: code.isOld };
+  app.session = { id: null, name, detach: () => drop('detached'), restart, isOld: code.isOld };
   app.onExit = (code) => {
     if (client) {
+      addFolder(cwd);
       send(client, { t: 'bye', reason: code ? 'crashed' : 'quit' });
       client.end();
     }
@@ -72,6 +75,7 @@ export async function runServer(name, cwd) {
       } else if (m.t === 'info') {
         send(c, {
           t: 'info',
+          id: app.session.id,
           name,
           cwd,
           pid: process.pid,
@@ -92,6 +96,7 @@ export async function runServer(name, cwd) {
       if (c === client) {
         // The connection dropped (SSH went away): keep running.
         client = null;
+        addFolder(cwd);
         app.detachTTY();
       }
     });
@@ -120,6 +125,7 @@ export async function runServer(name, cwd) {
 
   const file = restartPath(name);
   let saved = null;
+  let keep = null; // the number it had before a restart
   try {
     saved = fs.readFileSync(file, 'utf8');
   } catch {
@@ -127,7 +133,9 @@ export async function runServer(name, cwd) {
   }
   if (saved !== null) {
     try {
-      app.restoreSnapshot(JSON.parse(saved));
+      const snap = JSON.parse(saved);
+      app.restoreSnapshot(snap);
+      keep = snap.id;
       fs.unlinkSync(file);
     } catch (e) {
       // Keep what it holds (unsaved text), out of the way of the next start.
@@ -136,4 +144,8 @@ export async function runServer(name, cwd) {
       process.stderr.write(`restart: ${e?.stack || e}\n`);
     }
   }
+
+  const used = new Set((await sessionList(name)).map((s) => s.id));
+  app.session.id = keep && !used.has(keep) ? keep : freeNumber(used);
+  app.requestRender();
 }

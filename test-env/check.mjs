@@ -85,7 +85,7 @@ await sleep(2500);
 
 connect();
 await sleep(4000);
-expect('Asciide opens over SSH with the demo project', (t) => t.includes('[demo]') && t.includes('src/'));
+expect('Asciide opens over SSH with the demo project', (t) => t.includes(':demo]') && t.includes('src/'));
 expect('the first terminal is a Linux bash shell', (t) => /\[1:bash\]/.test(t));
 await type('echo hello-from-linux; uname -s\r', 1500);
 expect('commands run in the remote shell', (t) => t.includes('hello-from-linux') && t.includes('Linux'));

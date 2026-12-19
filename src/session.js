@@ -127,6 +127,38 @@ export function connect(name, { clean = false } = {}) {
   });
 }
 
+// Every running session, by number. A session keeps its number for life; ones
+// too old to have their own get the lowest free ones, oldest first.
+export async function sessionList(except = null) {
+  const names = sessionNames().filter((n) => n !== except);
+  const list = (await Promise.all(names.map((n) => sessionInfo(n)))).filter(Boolean);
+  return numbered(list);
+}
+
+export function numbered(list) {
+  const used = new Set();
+  const rest = [];
+  const byAge = [...list].sort((a, b) => a.started - b.started);
+  for (const s of byAge) {
+    if (s.id && !used.has(s.id)) used.add(s.id);
+    else rest.push(s);
+  }
+  for (const s of rest) used.add((s.id = freeNumber(used)));
+  return byAge.sort((a, b) => a.id - b.id);
+}
+
+export function freeNumber(used) {
+  let i = 1;
+  while (used.has(i)) i++;
+  return i;
+}
+
+// The name of the session the user means: its number (see "acd ls") or name.
+export async function findSession(ref) {
+  const n = /^\d+$/.test(ref) && (await sessionList()).find((s) => s.id === Number(ref));
+  return n ? n.name : cleanName(ref);
+}
+
 // Ask a running session about itself.
 export async function sessionInfo(name, timeout = 1500) {
   const s = await connect(name);

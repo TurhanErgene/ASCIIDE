@@ -2036,7 +2036,7 @@ export class App {
     s.fill(0, 0, W, 1, ' ', T.bar);
     let x = s.text(0, 0, ' ASCIIDE ', T.brand);
     x += s.text(x, 0, ` ${SHORT_TAG}`, T.bar);
-    if (this.session && W > 60) x += s.text(x + 2, 0, `[${this.session.name}]`, T.barKey) + 2;
+    if (this.session && W > 60) x += s.text(x + 2, 0, `[${this.session.id ? `${this.session.id}:` : ''}${this.session.name}]`, T.barKey) + 2;
     if (this.old && W > 60) x += s.text(x + 1, 0, ' OLD VERSION: F1 > Restart ', T.chord) + 1;
     if (Date.now() - this.branch.at > 3000) this.branch = { at: Date.now(), name: gitBranch(this.cwd) };
     const git = this.branch.name ? `  git:${this.branch.name}` : '';

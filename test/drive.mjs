@@ -266,7 +266,7 @@ const scenarios = {
     // A session outlives its terminal: detach, close the window, come back.
     launch(['-s', SESSION, root]);
     await sleep(5000);
-    expect('session name in the title bar', (t) => t.includes(`[${SESSION}]`));
+    expect('session name in the title bar', (t) => t.includes(`:${SESSION}]`));
     await type('echo survives-detach\r', 2000);
     await send('\x1bd', 1500);
     expect('Alt+D detaches and the client exits', () => exited && exited.exitCode === 0);
@@ -316,7 +316,7 @@ const scenarios = {
       expect('it asks first', (t) => t.includes('Restart Asciide?'));
       await send('y', 6000);
       snap('restarted');
-      expect('the notice is gone', (t) => !t.includes('OLD VERSION') && t.includes(`[${SESSION}]`));
+      expect('the notice is gone', (t) => !t.includes('OLD VERSION') && t.includes(`:${SESSION}]`));
       expect('unsaved text is back', (t) => t.includes('unsaved-first line') && t.includes('a.txt*'));
       await send(keys.altT, 200);
       await send('1', 300);
@@ -342,19 +342,25 @@ const scenarios = {
     await sleep(2000);
     snap('start screen');
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, 'start.json'));
-    expect('offers this folder first', (t) => />\s+Open first/.test(t));
+    expect('offers this folder first', (t) => />[\s\d]+Open first/.test(t));
     expect('lists the running session', (t) => /RUNNING SESSIONS[^]*second/.test(t));
     expect('lists the recent file', (t) => /RECENT FILES[^]*notes\.txt/.test(t));
     await type('second', 300);
     await send(keys.enter, 2500);
-    expect('Enter goes back to the session', (t) => t.includes('hello notes') && t.includes('[second]'));
-    await send(keys.altQ, 300);
-    await send('y', 2000);
+    expect('Enter goes back to the session', (t) => t.includes('hello notes') && t.includes(':second]'));
+    await send('\x1bd', 1200);
+    expect('leaving names the number', (t) => /acd attach \d/.test(t));
     launch([], path.join(dir, 'first'));
     await sleep(2000);
-    expect('the ended session is now a recent folder', (t) => /RECENT FOLDERS[^]*second/.test(t) && !t.includes('RUNNING SESSIONS\n|    second'));
+    await type('second', 300);
+    await send('\x1b[3~', 300);
+    expect('Del asks before ending a session', (t) => t.includes('End second? Closes 1 shell'));
+    await send('y', 2500);
+    await send(keys.esc, 300);
+    snap('after ending a session');
+    expect('the ended session is now a recent folder', (t) => /RECENT FOLDERS[^]*second/.test(t) && /second.*now/.test(t));
     await send(keys.enter, 5000);
-    expect('Enter opens this folder', (t) => t.includes('[first]') && t.includes('EXPLORER'));
+    expect('Enter opens this folder', (t) => t.includes(':first]') && t.includes('EXPLORER'));
     await type('echo typed-ok\r', 2000);
     expect('keys reach it', (t) => t.includes('typed-ok'));
     await send('\x1bd', 1200);
@@ -364,7 +370,7 @@ const scenarios = {
     expect('offers to go back or a new session', (t) => t.includes('Go back to first') && t.includes('New session'));
     await send(keys.down, 200);
     await send(keys.enter, 5000);
-    expect('a second session for the folder', (t) => t.includes('[first-2]'));
+    expect('a second session for the folder', (t) => t.includes(':first-2]'));
     await send(keys.altQ, 300);
     await send('y', 2000);
     launch([], path.join(dir, 'first'));

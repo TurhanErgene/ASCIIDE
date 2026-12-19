@@ -14,12 +14,16 @@ export function recentPath() {
 
 export const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
 
-// { folders: [path], files: [{ path, folder }] }
+// { folders: [{ path, at }], files: [{ path, folder }] }; `at` is when the
+// folder was last worked in (ms).
 export function loadRecent(file = recentPath()) {
   try {
     const r = JSON.parse(fs.readFileSync(file, 'utf8'));
     return {
-      folders: (Array.isArray(r.folders) ? r.folders : []).filter((p) => typeof p === 'string'),
+      folders: (Array.isArray(r.folders) ? r.folders : [])
+        .map((f) => (typeof f === 'string' ? { path: f, at: 0 } : f))
+        .filter((f) => typeof f?.path === 'string')
+        .map((f) => ({ path: f.path, at: Number(f.at) || 0 })),
       files: (Array.isArray(r.files) ? r.files : []).filter((f) => typeof f?.path === 'string' && typeof f.folder === 'string'),
     };
   } catch {
@@ -38,9 +42,12 @@ function save(r, file) {
   }
 }
 
-export function addFolder(folder, file = recentPath()) {
+// Note that a folder was worked in at a time (now, unless said otherwise).
+export function addFolder(folder, { at = Date.now(), file = recentPath() } = {}) {
   const r = loadRecent(file);
-  r.folders = [folder, ...r.folders.filter((p) => !samePath(p, folder))].slice(0, MAX.folders);
+  const known = r.folders.find((f) => samePath(f.path, folder));
+  if (known && known.at >= at) return;
+  r.folders = [{ path: folder, at }, ...r.folders.filter((f) => f !== known)].sort((a, b) => b.at - a.at).slice(0, MAX.folders);
   save(r, file);
 }
 
@@ -52,7 +59,7 @@ export function addFile(p, folder, file = recentPath()) {
 
 export function forget(p, file = recentPath()) {
   const r = loadRecent(file);
-  r.folders = r.folders.filter((x) => !samePath(x, p));
+  r.folders = r.folders.filter((f) => !samePath(f.path, p));
   r.files = r.files.filter((f) => !samePath(f.path, p));
   save(r, file);
 }

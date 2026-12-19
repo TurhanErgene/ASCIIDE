@@ -39,9 +39,9 @@ No compiler is needed: the terminal library ships prebuilt binaries.
 acd               # pick: this folder, a running session, or a recent folder or file
 acd .             # open this folder, or go back to its running session
 acd notes.md      # open a file
-acd ls            # list running sessions
-acd attach NAME   # go back to one
-acd kill NAME     # end one, with its shells
+acd ls            # list running sessions and their numbers
+acd attach 2      # go back to session number 2
+acd kill 2        # end it, with its shells
 acd keys          # check which keys your terminal lets through
 ```
 

@@ -23,8 +23,22 @@ export function tidy(p, home = os.homedir()) {
   return (inHome ? `~${p.slice(home.length)}` : p).replace(/\\/g, '/');
 }
 
-// The entries: { section, label, detail, note, go, forget }. `go` is what to
-// open: { session } | { folder, file?, fresh? }.
+// How long ago, short: "now", "5m ago", "3h ago", "2d ago", or the date.
+export function ago(at, now = Date.now()) {
+  if (!at) return '';
+  const m = Math.floor((now - at) / 60000);
+  if (m < 1) return 'now';
+  if (m < 60) return `${m}m ago`;
+  if (m < 24 * 60) return `${Math.floor(m / 60)}h ago`;
+  if (m < 7 * 24 * 60) return `${Math.floor(m / 1440)}d ago`;
+  const d = new Date(at);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// The entries: { section, num, label, detail, note, go, end, forget }. `go` is
+// what to open: { session } | { folder, file?, fresh? }; `end` is the session
+// and `forget` the path that Del is about. Running sessions show their own
+// number, the rest go on from there.
 export function startItems({ cwd, sessions, recent, stamp }) {
   const items = [];
   const here = sessions.find((s) => samePath(path.resolve(s.cwd), cwd));
@@ -38,21 +52,17 @@ export function startItems({ cwd, sessions, recent, stamp }) {
   };
   const THIS = 'THIS FOLDER';
   if (here) {
-    items.push({ section: THIS, label: `Go back to ${here.name}`, detail: tidy(cwd), note: about(here), go: { session: here.name } });
+    items.push({ section: THIS, label: `Go back to ${here.name}`, detail: tidy(cwd), note: about(here), num: here.id, go: { session: here.name }, end: here });
     items.push({ section: THIS, label: 'New session', detail: 'a second one for this folder', go: { folder: cwd, fresh: true } });
   } else items.push({ section: THIS, label: `Open ${base(cwd)}`, detail: tidy(cwd), go: { folder: cwd } });
 
-  const rank = (s) => {
-    const i = recent.folders.findIndex((f) => samePath(f, s.cwd));
-    return i < 0 ? Infinity : i;
-  };
-  const others = sessions.filter((s) => s !== here).sort((a, b) => (rank(a) === rank(b) ? b.started - a.started : rank(a) - rank(b)));
-  for (const s of others) items.push({ section: 'RUNNING SESSIONS', label: s.name, detail: tidy(s.cwd), note: about(s), go: { session: s.name } });
-  for (const f of recent.folders) {
+  for (const s of sessions.filter((x) => x !== here)) items.push({ section: 'RUNNING SESSIONS', num: s.id, label: s.name, detail: tidy(s.cwd), note: about(s), go: { session: s.name }, end: s });
+  let num = Math.max(0, ...sessions.map((s) => s.id));
+  for (const { path: f, at } of recent.folders) {
     if (samePath(f, cwd) || sessions.some((s) => samePath(s.cwd, f))) continue;
-    items.push({ section: 'RECENT FOLDERS', label: base(f), detail: tidy(f), go: { folder: f }, forget: f });
+    items.push({ section: 'RECENT FOLDERS', num: ++num, label: base(f), detail: tidy(f), note: ago(at), go: { folder: f }, forget: f });
   }
-  for (const f of recent.files.slice(0, FILES_SHOWN)) items.push({ section: 'RECENT FILES', label: base(f.path), detail: tidy(path.dirname(f.path)), go: { folder: f.folder, file: f.path }, forget: f.path });
+  for (const f of recent.files.slice(0, FILES_SHOWN)) items.push({ section: 'RECENT FILES', num: ++num, label: base(f.path), detail: tidy(path.dirname(f.path)), go: { folder: f.folder, file: f.path }, forget: f.path });
   return items;
 }
 
@@ -77,6 +87,12 @@ export class StartScreen {
     this.q = '';
     this.sel = 0;
     this.note = '';
+    this.ending = null; // the session Del asks about
+    this.filter();
+  }
+
+  setItems(items) {
+    this.all = items;
     this.filter();
   }
 
@@ -95,11 +111,19 @@ export class StartScreen {
     this.filter();
   }
 
-  // Returns { go } to open something, { quit: true }, or null.
+  // Returns { go } to open something, { end } to end a session,
+  // { quit: true }, or null.
   onKey(k) {
     if (k.response || k.name === 'mouse') return null;
     this.note = '';
+    if (this.ending) {
+      const end = this.ending;
+      this.ending = null;
+      return k.name === 'y' && !k.ctrl && !k.alt ? { end } : null;
+    }
     const n = Math.max(1, this.items.length);
+    const byNum = !this.q && /^[1-9]$/.test(k.ch || '') && this.items.find((it) => it.num === Number(k.ch));
+    if (byNum) return { go: byNum.go };
     if (k.name === 'paste') this.type(this.q + k.text.split(/\r?\n/)[0]);
     else if (k.name === 'escape' && this.q) this.type('');
     else if (k.name === 'escape' || (k.ctrl && (k.name === 'c' || k.name === 'q')) || (k.alt && k.name === 'q')) return { quit: true };
@@ -112,7 +136,8 @@ export class StartScreen {
     else if (k.ctrl && k.name === 'u') this.type('');
     else if (k.name === 'delete') {
       const it = this.items[this.sel];
-      if (!it?.forget) this.note = 'only recent folders and files can be taken off the list';
+      if (it?.end) this.ending = it.end;
+      else if (!it?.forget) this.note = 'nothing to end or take off the list here';
       else {
         this.onForget(it.forget);
         this.all = this.all.filter((x) => x !== it);
@@ -153,6 +178,7 @@ export class StartScreen {
     const at = rows.findIndex((r) => r?.i === this.sel);
     const top = Math.max(0, Math.min(at - listH + 2, rows.length - listH));
     const names = Math.min(26, Math.max(0, ...this.items.map((it) => strWidth(it.label))));
+    const nums = !this.q && this.items.some((it) => it.num <= 9) ? 3 : 0;
     for (let j = 0; j < listH; j++) {
       const r = rows[top + j];
       const yy = y + 3 + j;
@@ -164,26 +190,39 @@ export class StartScreen {
       const on = r.i === this.sel;
       if (on) scr.fill(x + 1, yy, w - 2, 1, ' ', T.overlaySel);
       scr.text(x + 2, yy, on ? '>' : ' ', on ? T.overlaySel : T.text);
-      scr.text(x + 4, yy, truncate(r.it.label, names), on ? T.overlaySel : T.text);
-      const dx = x + 4 + names + 2;
+      if (nums && r.it.num <= 9) scr.text(x + 4, yy, String(r.it.num), on ? T.overlaySel : T.titleFocus);
+      scr.text(x + 4 + nums, yy, truncate(r.it.label, names), on ? T.overlaySel : T.text);
+      const dx = x + 4 + nums + names + 2;
       const room = x + w - 2 - dx;
       const note = r.it.note ? truncate(r.it.note, Math.max(0, room - 12)) : '';
       scr.text(dx, yy, truncate(r.it.detail, Math.max(0, room - (note ? strWidth(note) + 2 : 0))), on ? T.overlaySel : T.dim);
       if (note) scr.text(x + w - 2 - strWidth(note), yy, note, on ? T.overlaySel : T.dim);
     }
-    const hint = this.note || 'Up/Down pick   Enter open   Del take off the list   Esc quit';
-    scr.text(x + 2, y + h - 1, truncate(hint, w - 4), this.note ? T.error : T.dim);
+    const cur = this.items[this.sel];
+    const del = cur?.end ? 'Del end session   ' : cur?.forget ? 'Del take off the list   ' : '';
+    let hint = this.note || `${nums ? '1-9 or ' : ''}Enter open   ${del}Esc quit`;
+    if (this.ending) {
+      const s = this.ending;
+      const lost = s.dirty ? `, ${count(s.dirty, 'file')} UNSAVED` : '';
+      hint = `End ${s.name}? Closes ${count(s.shells, 'shell')}${lost}.   y yes   n no`;
+    }
+    scr.text(x + 2, y + h - 1, truncate(hint, w - 4), this.note || this.ending ? T.error : T.dim);
     return { x: Math.min(x + 2 + strWidth(prompt), x + w - 2), y: y + 1 };
   }
 }
 
 // Show the screen and wait for a choice: what to open (`go`), or null.
-export function runStart({ cwd, sessions, stamp, note = '', input = process.stdin, output = process.stdout }) {
+// load() lists the running sessions and end(name) ends one.
+export async function runStart({ cwd, load, end, stamp, note = '', input = process.stdin, output = process.stdout }) {
   const cfg = loadConfig().cfg;
   if (cfg) setColors(cfg.colors, cfg.theme, hasTruecolor());
   const scr = new Screen((s) => output.write(s));
   scr.setLook(T.base, T.cursor);
-  const view = new StartScreen(startItems({ cwd, sessions, recent: loadRecent(), stamp }), { cwd, onForget: (p) => forget(p) });
+  const items = async () => {
+    const sessions = await load();
+    return startItems({ cwd, sessions, recent: loadRecent(), stamp });
+  };
+  const view = new StartScreen(await items(), { cwd, onForget: (p) => forget(p) });
   view.note = note;
   const draw = () => {
     scr.clear();
@@ -196,10 +235,27 @@ export function runStart({ cwd, sessions, stamp, note = '', input = process.stdi
   return new Promise((resolve) => {
     let done = false;
     const onData = (d) => parser.feed(d);
+    let busy = false;
     const parser = createInputParser((k) => {
-      if (done) return;
+      if (done || busy) return;
       const r = view.onKey(k);
       if (!r) return draw();
+      if (r.end) {
+        busy = true;
+        view.note = `ending ${r.end.name} ...`;
+        draw();
+        end(r.end.name)
+          .then(async (ok) => {
+            view.setItems(await items());
+            view.note = ok ? '' : `could not end ${r.end.name}`;
+          })
+          .catch((e) => (view.note = `could not end ${r.end.name}: ${e.message}`))
+          .finally(() => {
+            busy = false;
+            draw();
+          });
+        return;
+      }
       done = true;
       parser.destroy();
       input.off('data', onData);

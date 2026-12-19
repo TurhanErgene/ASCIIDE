@@ -4,47 +4,83 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseOne } from '../src/input.js';
+import { numbered } from '../src/session.js';
 import { addFile, addFolder, forget, loadRecent } from '../src/recent.js';
 import { Screen } from '../src/screen.js';
-import { StartScreen, startItems, tidy, typedPath } from '../src/start.js';
+import { StartScreen, ago, startItems, tidy, typedPath } from '../src/start.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-recent-'));
 const abs = (...p) => path.resolve(path.sep, ...p);
 const press = (v, ...seqs) => seqs.map((s) => v.onKey(parseOne(s, true).key)).pop();
+const folders = (...names) => names.map((n, i) => ({ path: abs(n), at: 1000 - i }));
 const session = (name, cwd, more = {}) => ({ name, cwd, shells: 1, windows: 0, dirty: 0, started: 1, attached: false, stamp: 'a', ...more });
 
 test('recent list: newest first, no doubles, limited, survives a broken file', () => {
   const f = path.join(tmp(), 'r.json');
-  for (let i = 0; i < 20; i++) addFolder(abs(`p${i}`), f);
-  addFolder(abs('p10'), f);
+  for (let i = 0; i < 20; i++) addFolder(abs(`p${i}`), { at: 1000 + i, file: f });
+  addFolder(abs('p10'), { at: 5000, file: f });
+  addFolder(abs('p10'), { at: 10, file: f }); // an older time changes nothing
   addFile(abs('p1', 'x.js'), abs('p1'), f);
   const r = loadRecent(f);
   assert.equal(r.folders.length, 15);
-  assert.deepEqual(r.folders.slice(0, 2), [abs('p10'), abs('p19')]);
+  assert.deepEqual(r.folders.slice(0, 2).map((x) => x.path), [abs('p10'), abs('p19')]);
   assert.deepEqual(r.files, [{ path: abs('p1', 'x.js'), folder: abs('p1') }]);
   forget(abs('p10'), f);
-  assert.equal(loadRecent(f).folders[0], abs('p19'));
+  assert.equal(loadRecent(f).folders[0].path, abs('p19'));
   fs.writeFileSync(f, '{ nope');
   assert.deepEqual(loadRecent(f), { folders: [], files: [] });
 });
 
 test('start screen: what is offered, and a running folder only once', () => {
-  const recent = { folders: [abs('here'), abs('b'), abs('old')], files: [{ path: abs('b', 'x.js'), folder: abs('b') }] };
-  const sessions = [session('z', abs('z')), session('b', abs('b'), { dirty: 1, stamp: 'older' })];
+  const recent = { folders: folders('here', 'b', 'old'), files: [{ path: abs('b', 'x.js'), folder: abs('b') }] };
+  const sessions = [session('b', abs('b'), { id: 1, dirty: 1, stamp: 'older' }), session('z', abs('z'), { id: 3 })];
   const items = startItems({ cwd: abs('here'), sessions, recent, stamp: 'a' });
   assert.deepEqual(items.map((i) => `${i.section}: ${i.label}`), [
     'THIS FOLDER: Open here', 'RUNNING SESSIONS: b', 'RUNNING SESSIONS: z', 'RECENT FOLDERS: old', 'RECENT FILES: x.js',
   ]);
+  assert.deepEqual(items.map((i) => i.num), [undefined, 1, 3, 4, 5]);
   assert.match(items[1].note, /1 unsaved, old version/);
   const inB = startItems({ cwd: abs('b'), sessions, recent, stamp: 'a' });
   assert.deepEqual(inB.slice(0, 2).map((i) => i.go), [{ session: 'b' }, { folder: abs('b'), fresh: true }]);
+});
+
+test('start screen: a number opens, Del ends a session after asking', () => {
+  const recent = { folders: folders('old'), files: [] };
+  const sessions = [session('b', abs('b'), { id: 1, dirty: 1 })];
+  const make = () => new StartScreen(startItems({ cwd: abs('here'), sessions, recent, stamp: 'a' }), { cwd: abs('here') });
+  let v = make();
+  assert.deepEqual(press(v, '1'), { go: { session: 'b' } });
+  assert.deepEqual(press(v, '2'), { go: { folder: abs('old') } });
+  assert.equal(press(v, '7'), null);
+  assert.equal(v.q, '7', 'other digits filter');
+  v = make();
+  assert.equal(press(v, '\x1b[B', '\x1b[3~'), null);
+  const scr = new Screen(() => {});
+  scr.resize(100, 30);
+  v.render(scr);
+  assert.match(scr.ch.join(''), /End b\? Closes 1 shell, 1 file UNSAVED/);
+  assert.equal(press(v, 'n'), null);
+  assert.equal(press(v, '\x1b[3~'), null);
+  assert.equal(press(v, 'y').end.name, 'b');
+});
+
+test('session numbers: kept for life, old sessions get free ones', () => {
+  const list = numbered([session('new', abs('n'), { id: 2, started: 9 }), session('o2', abs('o'), { started: 5 }), session('o1', abs('p'), { started: 3 })]);
+  assert.deepEqual(list.map((s) => `${s.id} ${s.name}`), ['1 o1', '2 new', '3 o2']);
+});
+
+test('ago', () => {
+  const now = Date.now();
+  assert.deepEqual([0, 30e3, 5 * 60e3, 3 * 3600e3, 50 * 3600e3].map((d) => ago(now - d, now)), ['now', 'now', '5m ago', '3h ago', '2d ago']);
+  assert.match(ago(now - 30 * 86400e3, now), /^\d{4}-\d\d-\d\d$/);
+  assert.equal(ago(0), '');
 });
 
 test('start screen: filter, pick, forget, open a typed path, leave', () => {
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'f.txt'), '');
   const gone = [];
-  const items = startItems({ cwd: dir, sessions: [], recent: { folders: [abs('alpha'), abs('beta')], files: [] }, stamp: 'a' });
+  const items = startItems({ cwd: dir, sessions: [], recent: { folders: folders('alpha', 'beta'), files: [] }, stamp: 'a' });
   const v = new StartScreen(items, { cwd: dir, onForget: (p) => gone.push(p) });
   assert.deepEqual(press(v, '\r'), { go: { folder: dir } });
   press(v, 'b', 'e', 't');
@@ -60,7 +96,7 @@ test('start screen: filter, pick, forget, open a typed path, leave', () => {
 });
 
 test('start screen: draws at any size, with the marked entry in view', () => {
-  const recent = { folders: Array.from({ length: 15 }, (_, i) => abs(`folder-${i}`)), files: [] };
+  const recent = { folders: folders(...Array.from({ length: 15 }, (_, i) => `folder-${i}`)), files: [] };
   const v = new StartScreen(startItems({ cwd: abs('here'), sessions: [], recent, stamp: 'a' }), { cwd: abs('here') });
   press(v, '\x1b[F');
   for (const [w, h] of [[120, 40], [80, 24], [60, 14], [20, 5]]) {
@@ -68,7 +104,7 @@ test('start screen: draws at any size, with the marked entry in view', () => {
     scr.resize(w, h);
     v.render(scr);
     const text = Array.from({ length: h }, (_, y) => scr.ch.slice(y * w, (y + 1) * w).join('')).join('\n');
-    if (h >= 14) assert.match(text, />\s+folder-14/, `${w}x${h}`);
+    if (h >= 14) assert.match(text, />[\s\d]+folder-14/, `${w}x${h}`);
   }
 });
 

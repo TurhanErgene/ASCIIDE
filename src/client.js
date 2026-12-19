@@ -4,9 +4,10 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { codeStamp } from './build.js';
+import { addFolder } from './recent.js';
 import { winMouseInput } from './winconsole.js';
 import { hasTruecolor } from './theme.js';
-import { LEAVE_SCREEN, connect, logPath, readMessages, restartPath, send, sessionInfo, sessionNames } from './session.js';
+import { LEAVE_SCREEN, connect, logPath, readMessages, restartPath, send, sessionInfo, sessionList } from './session.js';
 
 // The foreground half of a session: connects this terminal to a background
 // session server (starting one if needed) and relays keys and screen.
@@ -49,6 +50,16 @@ async function waitGone(name) {
   return false;
 }
 
+// End a session and wait until it is gone. False when there is none.
+export async function endNamed(name) {
+  const info = await sessionInfo(name);
+  const s = await connect(name);
+  if (!s) return false;
+  await endSession(s);
+  if (info) addFolder(info.cwd, { at: info.stamp === undefined ? info.started : Date.now() });
+  return waitGone(name);
+}
+
 function endSession(sock) {
   return new Promise((resolve) => {
     sock.on('close', resolve);
@@ -86,11 +97,7 @@ async function offerRestart(name, info) {
   if (k === 'q' || k === '\x03' || k === '\x1b') return false;
   if (k.toLowerCase() !== 'r') return true;
   if (info.dirty && (await askKey(`Throw away the unsaved changes in ${n(info.dirty, 'window')}?  y yes  n no, go on with the old version  `)).toLowerCase() !== 'y') return true;
-  const s = await connect(name);
-  if (s) {
-    await endSession(s);
-  }
-  await waitGone(name);
+  await endNamed(name);
   return true;
 }
 
@@ -102,7 +109,8 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   let created = false;
   if (!sock) {
     if (!cwd) {
-      process.stderr.write(`acd: no session named "${name}". Running sessions: ${sessionNames().join(', ') || 'none'}\n`);
+      const all = (await sessionList()).map((s) => `${s.id} ${s.name}`).join(', ');
+      process.stderr.write(`acd: no session named "${name}". Running sessions: ${all || 'none'}\n`);
       process.exit(1);
     }
     sock = await startAndConnect(name, cwd);
@@ -115,7 +123,9 @@ export async function attach(name, { cwd = null, open = null } = {}) {
 
   const stdin = process.stdin;
   const stdout = process.stdout;
+  if (cwd) addFolder(cwd);
   let reason = null;
+  let id = null; // the session's number, told when we leave it
   let cursorSet = false; // a theme changed the cursor colour
   stdin.setRawMode(true);
   if (loadConfig().cfg?.mouse !== false) winMouseInput();
@@ -133,7 +143,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
         if (m.d.includes('\x1b]12;')) cursorSet = true;
         stdout.write(m.d);
       }
-      else if (m.t === 'bye') reason = m.reason;
+      else if (m.t === 'bye') ({ reason, id } = { id, ...m });
     });
     sock.on('close', async () => {
       if (reason === 'restart') {
@@ -155,7 +165,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
         /* not a TTY any more */
       }
       const msg = {
-        detached: `[detached from session "${name}" - run "acd" again (or "acd attach ${name}") to come back]`,
+        detached: `[detached from session "${name}" - run "acd" again (or "acd attach ${id || name}") to come back]`,
         stolen: `[session "${name}" was attached from another terminal]`,
         quit: null,
         killed: `[session "${name}" was ended]`,
@@ -171,19 +181,15 @@ export async function attach(name, { cwd = null, open = null } = {}) {
 }
 
 export async function list() {
-  const names = sessionNames();
-  if (!names.length) return void process.stdout.write('no Asciide sessions running\n');
   const rows = [];
   const stamp = codeStamp();
-  for (const n of names) {
-    const i = await sessionInfo(n);
-    if (!i) continue;
+  for (const i of await sessionList()) {
     const mins = Math.round((Date.now() - i.started) / 60000);
     const age = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h${String(mins % 60).padStart(2, '0')}m`;
     const bits = [`${i.shells} shell${i.shells === 1 ? '' : 's'}`, `${i.windows} window${i.windows === 1 ? '' : 's'}`];
     if (i.dirty) bits.push(`${i.dirty} unsaved`);
     if (i.stamp !== stamp) bits.push('old version');
-    rows.push([n, i.attached ? 'attached' : 'detached', age, bits.join(', '), i.cwd]);
+    rows.push([`${i.id}  ${i.name}`, i.attached ? 'attached' : 'detached', age, bits.join(', '), i.cwd]);
   }
   if (!rows.length) return void process.stdout.write('no Asciide sessions running\n');
   const w = [0, 1, 2, 3].map((c) => Math.max(...rows.map((r) => r[c].length)));
@@ -191,11 +197,14 @@ export async function list() {
 }
 
 export async function kill(name) {
-  const s = await connect(name);
-  if (!s) {
-    process.stderr.write(`acd: no session named "${name}"\n`);
+  const info = await sessionInfo(name);
+  if (info?.dirty && process.stdin.isTTY) {
+    const k = await askKey(`"${name}" has unsaved changes in ${info.dirty} window${info.dirty === 1 ? '' : 's'}. End it anyway?  y yes  n no  `);
+    if (k.toLowerCase() !== 'y') return;
+  }
+  if (!(await endNamed(name))) {
+    process.stderr.write(`acd: no session named "${name}" (see acd ls)\n`);
     process.exit(1);
   }
-  await endSession(s);
   process.stdout.write(`ended session "${name}"\n`);
 }

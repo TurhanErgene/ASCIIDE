@@ -11,9 +11,9 @@ const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
                         the session already running for it
   acd FOLDER | FILE     open a folder, or a file in its folder
   acd -s NAME [folder]  use session NAME instead of the folder's name
-  acd ls                list running sessions
-  acd attach [NAME]     go back to a session
-  acd kill NAME         end a session (closes its shells)
+  acd ls                list running sessions and their numbers
+  acd attach [N]        go back to session number N (or by name)
+  acd kill N            end session number N (closes its shells)
   acd keys              check which of Asciide's keys this terminal lets through
   acd --no-server       run in this terminal only; nothing survives it
   acd --help | --version
@@ -89,16 +89,22 @@ async function openFolder({ cwd, open = null, named = null, fresh = false, noSer
 
 // `acd` on its own: ask what to open.
 async function startScreen(noServer) {
-  const { sessionNames, sessionInfo } = await import('./session.js');
+  const { sessionList } = await import('./session.js');
+  const { attach, endNamed } = await import('./client.js');
   const { runStart } = await import('./start.js');
   const { codeStamp } = await import('./build.js');
   const cwd = process.cwd();
   let note = '';
   for (;;) {
-    const sessions = noServer ? [] : (await Promise.all(sessionNames().map((n) => sessionInfo(n)))).filter(Boolean);
-    const go = await runStart({ cwd, sessions, stamp: codeStamp(), note });
+    const load = async () => {
+      const list = noServer ? [] : await sessionList();
+      // Started by an Asciide that kept no list of folders.
+      for (const s of list) if (s.stamp === undefined) addFolder(s.cwd, { at: s.started });
+      return list;
+    };
+    const go = await runStart({ cwd, load, end: endNamed, stamp: codeStamp(), note });
     if (!go) return process.exit(0);
-    if (go.session) return (await import('./client.js')).attach(go.session);
+    if (go.session) return attach(go.session);
     const gone = [go.folder, go.file].find((p) => p && !fs.existsSync(p));
     if (!gone) return openFolder({ cwd: go.folder, open: go.file, fresh: go.fresh, noServer });
     forget(gone);
@@ -136,7 +142,7 @@ export async function main(argv) {
     const { runServer } = await import('./server.js');
     return runServer(argv[1], argv[2]);
   }
-  const { cleanName, sessionNames } = await import('./session.js');
+  const { findSession, sessionNames } = await import('./session.js');
   const client = () => import('./client.js');
   const cmd = argv[0];
   if (cmd === 'ls' || cmd === 'list') return (await client()).list();
@@ -145,8 +151,8 @@ export async function main(argv) {
     return (await import('./keytest.js')).runKeyTest();
   }
   if (cmd === 'kill') {
-    if (!argv[1]) return void process.stderr.write('acd: which session? usage: acd kill NAME (see acd ls)\n');
-    return (await client()).kill(cleanName(argv[1]));
+    if (!argv[1]) return void process.stderr.write('acd: which session? usage: acd kill N, with a number from acd ls\n');
+    return (await client()).kill(await findSession(argv[1]));
   }
   if (cmd === 'attach' || cmd === 'a') {
     needTTY();
@@ -155,12 +161,13 @@ export async function main(argv) {
     if (!name) {
       const names = sessionNames();
       if (names.length !== 1) {
-        process.stderr.write(names.length ? `acd: several sessions run, pick one: ${names.join(', ')}\n` : 'acd: no sessions running\n');
+        if (names.length) return startScreen(false);
+        process.stderr.write('acd: no sessions running\n');
         process.exit(1);
       }
       name = names[0];
     }
-    return (await client()).attach(cleanName(name));
+    return (await client()).attach(await findSession(name));
   }
 
   needTTY();
