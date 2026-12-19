@@ -14,6 +14,24 @@ export class Screen {
     this.st = [];
     this.fch = null; // front buffer: what the real terminal shows
     this.fst = null;
+    this.base = ''; // SGR every cell starts from (a theme's background and text)
+    this.cursorColor = null; // "#rrggbb", or null for the terminal's own
+    this.cursorSent = null; // what the terminal was last told
+  }
+
+  // The theme's base style and cursor colour; a change repaints everything.
+  setLook(base, cursorColor) {
+    if (base === this.base && cursorColor === this.cursorColor) return;
+    this.base = base;
+    this.cursorColor = cursorColor;
+    this.fch = null;
+  }
+
+  // Escape code that gives the terminal its own cursor colour back, if needed.
+  resetCursor() {
+    const out = this.cursorSent ? '\x1b]112\x07' : '';
+    this.cursorSent = null;
+    return out;
   }
 
   resize(cols, rows) {
@@ -67,9 +85,12 @@ export class Screen {
 
   flush(cursor) {
     const { cols, rows } = this;
+    const sgr = (st) => `\x1b[0${this.base && ';' + this.base}${st && ';' + st}m`;
     let out = '\x1b[?2026h'; // synchronized update (ignored where unsupported)
     if (!this.fch) {
-      out += '\x1b[0m\x1b[2J';
+      out += this.cursorColor ? `\x1b]12;${this.cursorColor}\x07` : this.resetCursor();
+      this.cursorSent = this.cursorColor;
+      out += `${sgr('')}\x1b[2J`;
       this.fch = new Array(cols * rows).fill(null);
       this.fst = new Array(cols * rows).fill(null);
     }
@@ -87,7 +108,17 @@ export class Screen {
       }
       // Never write the bottom-right cell: on Windows (ConPTY) that can wrap
       // and scroll the whole screen up a line.
-      if (y === rows - 1 && b === cols - 1) b--;
+      // A blank there is drawn by erasing to the end of the line instead.
+      const corner = y === rows - 1 && b === cols - 1;
+      if (corner) {
+        const i = row + b--;
+        if (this.ch[i] === ' ') {
+          out += `\x1b[${rows};${cols}H${sgr(this.st[i])}\x1b[K`;
+          cur = this.st[i];
+          this.fch[i] = ' ';
+          this.fst[i] = this.st[i];
+        }
+      }
       if (a < 0 || b < a) continue;
       if (a > 0 && this.ch[row + a] === '') a--; // start on the wide char itself
       out += `\x1b[${y + 1};${a + 1}H`;
@@ -99,7 +130,7 @@ export class Screen {
         if (c === '') continue;
         if (this.st[i] !== cur) {
           cur = this.st[i];
-          out += cur ? `\x1b[0;${cur}m` : '\x1b[0m';
+          out += sgr(cur);
         }
         out += c;
       }

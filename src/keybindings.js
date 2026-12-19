@@ -18,6 +18,7 @@ export const COMMANDS = {
   'view.toggleTerminal': { label: 'Terminal: focus, or hide when focused', when: 'any' },
   'view.redraw': { label: 'Redraw the whole screen', when: 'any' },
   'view.commandPalette': { label: 'Command palette', when: 'any' },
+  'view.theme': { label: 'Choose a colour theme', when: 'any' },
   'view.keys': { label: 'List all key bindings', when: 'any' },
   'view.next': { label: 'Next window (in a terminal: next terminal)', when: 'any' },
   'view.previous': { label: 'Previous window (in a terminal: previous terminal)', when: 'any' },
@@ -64,6 +65,7 @@ export const DEFAULT_BINDINGS = {
   'ctrl+k u': ['editor.removeComment'],
   // For terminals that cannot tell Ctrl+Shift+K from Ctrl+K.
   'ctrl+k ctrl+k': ['editor.deleteLine'],
+  'ctrl+k ctrl+t': ['view.theme'],
   'ctrl+d': ['editor.selectNextMatch'],
   'alt+/': ['editor.complete'],
   'ctrl+space': ['editor.complete'],

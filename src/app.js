@@ -3,14 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { Screen } from './screen.js';
 import { createInputParser, encodeForPty, keyLabel } from './input.js';
-import { T, setColors } from './theme.js';
+import { T, hasTruecolor, setColors } from './theme.js';
+import { THEMES } from './themes.js';
 import { box, inner, tabs } from './ui.js';
 import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
-import { configPath, ensureConfigFile, loadConfig } from './config.js';
+import { configPath, ensureConfigFile, loadConfig, saveValue, setValue } from './config.js';
 import { setHidden } from './explorer.js';
 import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
@@ -176,6 +177,8 @@ Settings
   Command palette > "Settings: Open settings file" ({path}).
   Saving it applies the changes at once: shell, key letters, tab size,
   colours, panel height, hidden names.
+  Command palette > "Settings: Choose colour theme" (Ctrl+K Ctrl+T outside a
+  shell) previews each theme as you move; Enter keeps it, Esc goes back.
 
 Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
@@ -267,6 +270,7 @@ export class App {
     this.exiting = false;
     this.who = whoLabel(cwd);
     this.cfg = null;
+    this.truecolor = hasTruecolor(); // of the terminal showing us
     this.prefix = {};
     const msg = this.applyConfig(loadConfig(), true);
     if (msg) this.flash(msg);
@@ -311,6 +315,9 @@ export class App {
     this.pair = null;
     out.write(ENTER_SCREEN + (this.cfg?.mouse === false ? '' : MOUSE_ON));
     this.kbd = 'detecting';
+    this.truecolor = out.truecolor ?? hasTruecolor();
+    this.scr.cursorSent = null;
+    this.setTheme(this.theme);
     this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
     this.explorer.marks.poll(true);
@@ -327,7 +334,7 @@ export class App {
   detachTTY() {
     if (!this.attached) return;
     try {
-      this.output.write(LEAVE_SCREEN);
+      this.output.write(this.scr.resetCursor() + LEAVE_SCREEN);
     } catch {
       /* connection already gone */
     }
@@ -353,7 +360,6 @@ export class App {
 
   // Draw every cell again, for when something else scribbled on the screen.
   repaint() {
-    this.output.write('\x1b[0m\x1b[2J');
     this.scr.resize(this.scr.cols, this.scr.rows);
     this.renderNow();
   }
@@ -367,7 +373,7 @@ export class App {
     this.parser?.destroy();
     if (this.attached) {
       try {
-        this.output.write(LEAVE_SCREEN);
+        this.output.write(this.scr.resetCursor() + LEAVE_SCREEN);
       } catch {
         /* terminal already gone */
       }
@@ -520,6 +526,7 @@ export class App {
         return this.togglePanel();
       case 'view.redraw': return this.repaint();
       case 'view.commandPalette': return void (this.palette = new Palette(this.commands()));
+      case 'view.theme': return this.chooseTheme();
       case 'view.keys': return this.showKeys();
       case 'view.next':
       case 'view.previous': {
@@ -1252,7 +1259,7 @@ export class App {
   applyConfig({ cfg, warnings = [], error = null }, first = false) {
     if (!cfg) return `! ${error}`;
     this.cfg = cfg;
-    setColors(cfg.colors);
+    this.setTheme(cfg.theme);
     editorPrefs.tabSize = cfg.tabSize;
     editorPrefs.insertSpaces = cfg.insertSpaces;
     termPrefs.shell = cfg.shell;
@@ -1273,6 +1280,53 @@ export class App {
     if (error) return `! ${error}`;
     if (warnings.length) return `! settings: ${warnings[0]}${warnings.length > 1 ? ` (and ${warnings.length - 1} more)` : ''}`;
     return first ? null : 'settings applied';
+  }
+
+  // Show a theme (with the user's own colours on top), without saving it.
+  setTheme(name) {
+    this.theme = name;
+    setColors(this.cfg.colors, name, this.truecolor);
+    this.scr.setLook(T.base, T.cursor);
+  }
+
+  // Pick a theme from a list, shown live while moving through it.
+  chooseTheme() {
+    const was = this.theme;
+    const items = Object.entries(THEMES).map(([name, t]) => ({ name, label: `${name.padEnd(11)}${t.about}`, run: () => this.saveTheme(name) }));
+    this.palette = new Palette(items, {
+      title: 'COLOUR THEME',
+      note: ' themes',
+      width: 46,
+      current: items.find((it) => it.name === was),
+      onPick: (it) => this.setTheme(it.name),
+      onCancel: () => this.setTheme(was),
+    });
+    if ('NO_COLOR' in process.env) this.flash('NO_COLOR is set, so themes make no difference here');
+  }
+
+  saveTheme(name) {
+    this.setTheme(name);
+    this.cfg.theme = name;
+    const file = configPath();
+    let text;
+    try {
+      text = saveValue('theme', name, file);
+    } catch (e) {
+      return this.flash(`! theme ${name} is on, but not saved in ${file}: ${e.message}`);
+    }
+    // The settings may be open in a window: keep it in step, unsaved edits too.
+    const d = this.wins.find((w) => w?.file && path.resolve(w.file) === file);
+    if (d) {
+      const dirty = d.dirty;
+      try {
+        if (dirty) text = setValue(d.lines.join('\n'), 'theme', name);
+      } catch {
+        return this.flash(`! theme ${name} saved, but the settings window has an error in it: saving that undoes it`);
+      }
+      d.setText(text);
+      d.dirty = dirty;
+    }
+    this.flash(`theme ${name} - saved in the settings`);
   }
 
   openSettings() {
@@ -1725,6 +1779,7 @@ export class App {
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
       { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
+      { label: 'Settings: Choose colour theme', keys: 'Ctrl+K Ctrl+T', run: () => this.chooseTheme() },
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
       { label: 'Asciide: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
       { label: 'Asciide: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },

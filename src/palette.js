@@ -26,14 +26,21 @@ export function fuzzyScore(text, q) {
 
 export class Palette {
   // items: [{ label, keys?, run, match? }]; match is the text to search (defaults to label)
-  constructor(items, { title = 'COMMANDS', note = '', boost = null } = {}) {
+  // onPick(item) is called as the marked item changes and onCancel() on Esc,
+  // for lists that show a preview; `current` is the item to start on, and
+  // `width` makes a narrow list at the right edge, to leave the rest in view.
+  constructor(items, { title = 'COMMANDS', note = '', boost = null, width = 0, current = null, onPick = null, onCancel = null } = {}) {
     this.all = items;
     this.title = title;
     this.note = note;
     this.boost = boost; // optional (item, q) => extra score
     this.q = '';
-    this.sel = 0;
+    this.width = width;
+    this.onPick = onPick;
+    this.onCancel = onCancel;
+    this.sel = Math.max(0, items.indexOf(current));
     this.filter();
+    this.picked = this.items[this.sel];
   }
 
   filter() {
@@ -54,6 +61,17 @@ export class Palette {
 
   // Returns { close: true, run?: item } or null to stay open.
   handleKey(k) {
+    const r = this.onKey(k);
+    const now = this.items[this.sel];
+    if (r?.close && !r.run) this.onCancel?.();
+    else if (now && now !== this.picked) {
+      this.picked = now;
+      this.onPick?.(now);
+    }
+    return r;
+  }
+
+  onKey(k) {
     if (k.name === 'paste') {
       this.q += k.text.split(/\r?\n/)[0];
       this.filter();
@@ -88,10 +106,10 @@ export class Palette {
   render(scr) {
     const W = scr.cols;
     const H = scr.rows;
-    const w = Math.min(76, W - 4);
+    const w = Math.min(this.width || 76, W - 4);
     const listH = Math.max(1, Math.min(this.items.length || 1, H - 8, 14));
     const h = listH + 4;
-    const x = Math.floor((W - w) / 2);
+    const x = this.width ? W - w - 2 : Math.floor((W - w) / 2);
     const y = 2;
     scr.fill(x, y, w, h, ' ', T.overlay);
     for (let i = 1; i < w - 1; i++) {

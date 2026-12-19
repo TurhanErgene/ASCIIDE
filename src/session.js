@@ -5,7 +5,7 @@ import path from 'node:path';
 
 // Session plumbing shared by the background server and the client that
 // connects a terminal to it. Messages are newline-delimited JSON:
-//   client -> server  attach {cols, rows} | in {d} | size {cols, rows} | info | kill
+//   client -> server  attach {cols, rows, truecolor} | in {d} | size {cols, rows} | info | kill
 //   server -> client  out {d} | bye {reason} | info {...}
 
 // alt screen, no autowrap, hide cursor, bracketed paste, kitty keyboard

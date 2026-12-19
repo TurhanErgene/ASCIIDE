@@ -3,6 +3,7 @@
 //   node test/drive.mjs [scenario] [cols] [rows]
 // Scenarios live at the bottom of this file.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pty from '@lydell/node-pty';
@@ -17,6 +18,7 @@ let rows = Number(rowsArg);
 let term;
 let proc;
 let exited = null;
+let cursorColor = null; // set by a theme (OSC 12)
 
 // Start Asciide in a fresh pseudo-terminal (a new "window" for the user).
 function launch(args) {
@@ -28,8 +30,13 @@ function launch(args) {
     rows,
     cwd: root,
     env: { ...process.env, TERM: 'xterm-256color' },
+    // The console built into Windows drops the code that resets the cursor
+    // colour; the newer one, as in Windows Terminal, passes it on.
+    useConptyDll: scenarioName === 'themes',
   });
   const t = term;
+  t.parser.registerOscHandler(12, (c) => ((cursorColor = c), true));
+  t.parser.registerOscHandler(112, () => ((cursorColor = null), true));
   p.onData((d) => t.write(d));
   p.onExit((e) => {
     if (proc === p) exited = e;
@@ -38,6 +45,8 @@ function launch(args) {
   proc = p;
 }
 const SESSION = `e2e-${process.pid}`;
+// The themes scenario saves settings: give it a file of its own.
+if (scenarioName === 'themes') process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 if (scenarioName !== 'persist') launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -82,7 +91,7 @@ function dump(file) {
     cells.push(row);
   }
   const cursor = term._core?.coreService?.isCursorHidden ? null : { x: b.cursorX, y: b.cursorY };
-  fs.writeFileSync(file, JSON.stringify({ cols, cells, cursor }));
+  fs.writeFileSync(file, JSON.stringify({ cols, cells, cursor, cursorColor }));
 }
 
 const results = [];
@@ -359,6 +368,61 @@ const scenarios = {
     expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
+  async themes() {
+    // Steps through the theme picker. Writes theme-<name>.json to $SHOT_DIR,
+    // and picker.json, popups.json for the views a light theme can get wrong.
+    const { THEMES, THEME_NAMES } = await import('../src/themes.js');
+    const shot = (name) => process.env.SHOT_DIR && dump(path.join(process.env.SHOT_DIR, `${name}.json`));
+    const saved = () => fs.readFileSync(process.env.ASCIIDE_CONFIG, 'utf8');
+    const mono = 'NO_COLOR' in process.env;
+    const blankIsPainted = () => {
+      const b = term.buffer.active;
+      let n = 0;
+      for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) if (b.getLine(b.viewportY + y).getCell(x).isBgDefault()) n++;
+      return n === 0;
+    };
+    await sleep(4000);
+    if (process.env.THEME_SHELL) await type(`${process.env.THEME_SHELL}\r`, 2500);
+    await send('\x1bo', 400);
+    await type(process.env.THEME_FILE || 'server.js', 600);
+    await send(keys.enter, 800);
+    for (const name of THEME_NAMES) {
+      await send(keys.altP, 300);
+      await type('colour theme', 300);
+      await send(keys.enter, 400);
+      if (name === 'default') expect('the picker lists the themes', (t) => THEME_NAMES.every((n) => t.includes(THEMES[n].about)));
+      if (name === 'dusk') {
+        await send(keys.down, 400);
+        shot('picker');
+        await send(keys.esc, 400);
+        expect('Esc saves nothing', () => saved().includes('"theme": "ember"'));
+        await send(keys.altP, 300);
+        await type('colour theme', 300);
+        await send(keys.enter, 400);
+      }
+      await type(name, 300);
+      await send(keys.enter, 900);
+      expect(`${name} is saved, comments kept`, (t) => t.includes(`theme ${name}`) && saved().includes(`"theme": "${name}"`) && saved().includes('// Colour theme.'));
+      if (name !== 'default' && !mono) expect(`${name} paints every cell`, blankIsPainted);
+      await sleep(4500); // until the message is gone
+      shot(`theme-${name}`);
+    }
+    await send(keys.altP, 300);
+    await type('colour theme', 300);
+    await send(keys.enter, 300);
+    await type('paper', 200);
+    await send(keys.enter, 300);
+    await send('\x1bf', 300);
+    await type('order', 1500);
+    if (!mono) expect('search popup is painted too', blankIsPainted);
+    shot('popups');
+    await send(keys.esc, 300);
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    expect('the cursor gets its own colour back', () => cursorColor === null);
+  },
+
   async look() {
     await sleep(4000);
     snap('first screen');
@@ -376,6 +440,7 @@ try {
   await fn();
 } finally {
   if (!exited) proc.kill();
+  if (scenarioName === 'themes') fs.rmSync(path.dirname(process.env.ASCIIDE_CONFIG), { recursive: true, force: true });
 }
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

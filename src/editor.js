@@ -318,6 +318,17 @@ export class Doc {
     return true;
   }
 
+  // Replace the whole text (one undo step), keeping the cursor in place.
+  setText(text) {
+    this.lastKind = '';
+    if (!this.edit('setText')) return;
+    this.lines = text.split(/\r?\n/);
+    this.anchor = null;
+    this.cy = clamp(this.cy, 0, this.lines.length - 1);
+    this.setX(Math.min(this.cx, this.line().length));
+    this.hlFrom = 0;
+  }
+
   swap(from, to) {
     const s = from.pop();
     if (!s) return false;

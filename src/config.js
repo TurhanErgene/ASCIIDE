@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { COLOR_NAMES } from './theme.js';
+import { THEMES, THEME_NAMES } from './themes.js';
 
 // User settings: ~/.config/asciide/config.json (or $XDG_CONFIG_HOME, or
 // $ASCIIDE_CONFIG). JSON with // comments and trailing commas allowed.
@@ -20,8 +21,18 @@ export const DEFAULTS = {
   keybindings: {}, // key -> command, or null to free the key (see keybindings.js)
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   scrollback: 5000,
-  colors: {},
+  theme: 'default', // a name from themes.js
+  colors: {}, // single colours changed on top of the theme
 };
+
+function wrapNames(names) {
+  const lines = [''];
+  for (const n of names) {
+    if ((lines.at(-1) + n).length > 68) lines.push('');
+    lines[lines.length - 1] += ` ${n}`;
+  }
+  return lines.map((l) => `  //  ${l}`).join('\n');
+}
 
 export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right away.
 // Lines starting with // are comments; delete what you do not need.
@@ -72,8 +83,13 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // Lines each terminal keeps for Shift+PgUp.
   "scrollback": 5000,
 
-  // Colours: a number from the 256-colour palette (0-255) or "#rrggbb".
-  // Names: ${COLOR_NAMES.join(' ')}
+  // Colour theme. F1, then "Settings: Choose colour theme" shows them live.
+${THEME_NAMES.map((n) => `  //   ${n.padEnd(10)} ${THEMES[n].about}`).join('\n')}
+  "theme": "default",
+
+  // Change single colours of the theme: a number from the 256-colour palette
+  // (0-255), or "#rrggbb" for terminals with 24-bit colour. Names:
+${wrapNames(COLOR_NAMES)}
   "colors": {
     // "accent": 208,
     // "keyword": "#c586c0"
@@ -114,10 +130,9 @@ export function stripJsonc(text) {
       if (i + 1 < out.length) out[i + 1] = ' ';
       i++;
     } else if (c === ',') {
-      let j = i + 1;
-      while (j < text.length && /\s/.test(text[j])) j++;
-      // only a comma that ends a list counts; comments were blanked already
-      if (text[j] === '}' || text[j] === ']') out[i] = ' ';
+      // only a comma that ends a list counts; comments may follow it
+      const next = /^(?:\s|\/\/[^\n]*|\/\*[^]*?\*\/)*([^]?)/.exec(text.slice(i + 1))[1];
+      if (next === '}' || next === ']') out[i] = ' ';
     }
   }
   return out.join('');
@@ -203,6 +218,11 @@ export function normalize(raw) {
     if (Array.isArray(raw.exclude) && raw.exclude.every((s) => typeof s === 'string')) cfg.exclude = raw.exclude;
     else warn.push('"exclude" must be a list of names');
   }
+  if (raw.theme != null) {
+    const name = typeof raw.theme === 'string' ? raw.theme.trim().toLowerCase() : null;
+    if (THEME_NAMES.includes(name)) cfg.theme = name;
+    else warn.push(`unknown theme ${JSON.stringify(raw.theme)} - there is ${THEME_NAMES.join(', ')}`);
+  }
   if (raw.colors !== undefined) {
     if (raw.colors && typeof raw.colors === 'object' && !Array.isArray(raw.colors)) {
       for (const [name, v] of Object.entries(raw.colors)) {
@@ -238,4 +258,53 @@ export function ensureConfigFile(file = configPath()) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, TEMPLATE);
   return true;
+}
+
+// Settings text with one top-level value set, everything else (comments, order,
+// line ends) left as it is. Throws when the text is not valid to begin with.
+export function setValue(text, key, value) {
+  parseJsonc(text);
+  const clean = stripJsonc(text);
+  const val = JSON.stringify(value);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!clean.trim()) return `${text}${text && !/\n$/.test(text) ? eol : ''}{${eol}  ${JSON.stringify(key)}: ${val}${eol}}${eol}`;
+  const open = clean.indexOf('{');
+  if (open < 0 || clean.slice(0, open).trim()) throw new Error('the file must hold one { ... } object');
+  let depth = 0;
+  let name = null; // the last string seen at the top level
+  let from = -1; // where the value of `key` starts
+  let found = null;
+  for (let i = open; i < clean.length; i++) {
+    const c = clean[i];
+    if (c === '"') {
+      const start = i++;
+      while (clean[i] !== '"') i += clean[i] === '\\' ? 2 : 1;
+      if (depth === 1 && from < 0) name = JSON.parse(clean.slice(start, i + 1));
+    } else if (c === '{' || c === '[') depth++;
+    else if (c === ':' && depth === 1 && name === key) from = i + 1;
+    else if (c === ',' || c === '}' || c === ']') {
+      if (depth === 1 && from >= 0) {
+        const raw = clean.slice(from, i);
+        const at = from + raw.length - raw.trimStart().length;
+        found = [at, at + raw.trim().length]; // the last one counts, as in JSON
+        from = -1;
+      }
+      if (c !== ',') depth--;
+    }
+  }
+  if (found) return text.slice(0, found[0]) + val + text.slice(found[1]);
+  // Not there yet: add it as the first setting, after a comment beside the "{".
+  const empty = !clean.slice(open + 1, clean.lastIndexOf('}')).trim();
+  const len = /^[^\r\n]*/.exec(text.slice(open + 1))[0].length;
+  const line = clean.slice(open + 1, open + 1 + len);
+  const at = line.trim() ? open + 1 : open + 1 + line.length;
+  return `${text.slice(0, at)}${eol}  ${JSON.stringify(key)}: ${val}${empty ? '' : ','}${line.trim() ? eol : ''}${text.slice(at)}`;
+}
+
+// Change one setting in the settings file, creating the file if needed.
+export function saveValue(key, value, file = configPath()) {
+  ensureConfigFile(file);
+  const text = setValue(fs.readFileSync(file, 'utf8'), key, value);
+  fs.writeFileSync(file, text);
+  return text;
 }

@@ -45,19 +45,29 @@ const VERILOG_KW = words(`always and assign automatic begin buf bufif0 bufif1 ca
   typedef union unique var virtual void`);
 const CONSTS = words('true false null undefined NaN Infinity None True False nil TRUE FALSE NULL $true $false $null');
 
+// Names of built-in types. Themes may give them their own colour (hlType).
+const C_TYPES = words(`bool boolean byte char double float int long short signed string unsigned void
+  int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t size_t ssize_t uintptr_t wchar_t
+  i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 isize usize str int8 int16 int32 int64 uint uint8 uint16 uint32 uint64
+  float32 float64 rune error decimal object dynamic`);
+const PY_TYPES = words('int float complex str bytes bytearray bool list tuple dict set frozenset object type');
+const TS_TYPES = words('string number boolean any unknown never void object symbol bigint null undefined');
+const VERILOG_TYPES = words(`wire reg logic integer real realtime time genvar bit byte shortint int longint shortreal
+  string tri tri0 tri1 wand wor supply0 supply1 signed unsigned`);
+
 const LANGS = {
-  js: { line: '//', block: ['/*', '*/'], quotes: '"\'`', multi: ['`'], kw: JS_KW, calls: true },
-  c: { line: '//', block: ['/*', '*/'], quotes: '"\'`', kw: C_KW, calls: true },
-  py: { line: '#', quotes: '"\'', multi: ['"""', "'''"], kw: PY_KW, calls: true },
+  js: { line: '//', block: ['/*', '*/'], quotes: '"\'`', multi: ['`'], kw: JS_KW, calls: true, ops: true, caps: true, annotations: TS_TYPES },
+  c: { line: '//', block: ['/*', '*/'], quotes: '"\'`', kw: C_KW, calls: true, ops: true, caps: true, types: C_TYPES },
+  py: { line: '#', quotes: '"\'', multi: ['"""', "'''"], kw: PY_KW, calls: true, ops: true, caps: true, types: PY_TYPES },
   sh: { line: '#', quotes: '"\'', kw: SH_KW },
   ps: { line: '#', block: ['<#', '#>'], quotes: '"\'', kw: PS_KW, ci: true },
-  rb: { line: '#', quotes: '"\'', kw: RB_KW, calls: true },
-  lua: { line: '--', block: ['--[[', ']]'], quotes: '"\'', kw: LUA_KW, calls: true },
+  rb: { line: '#', quotes: '"\'', kw: RB_KW, calls: true, ops: true, caps: true },
+  lua: { line: '--', block: ['--[[', ']]'], quotes: '"\'', kw: LUA_KW, calls: true, ops: true },
   sql: { line: '--', block: ['/*', '*/'], quotes: '"\'', kw: SQL_KW, ci: true },
-  verilog: { line: '//', block: ['/*', '*/'], quotes: '"', kw: VERILOG_KW, hdl: true },
-  conf: { line: '#', quotes: '"\'', kw: new Set() },
-  json: { line: '//', block: ['/*', '*/'], quotes: '"', kw: new Set() },
-  css: { block: ['/*', '*/'], quotes: '"\'', kw: new Set() },
+  verilog: { line: '//', block: ['/*', '*/'], quotes: '"', kw: VERILOG_KW, hdl: true, ops: true, types: VERILOG_TYPES },
+  conf: { line: '#', quotes: '"\'', kw: new Set(), key: /^(\s*(?:- +)?)([\w.-]+|"[^"]*")(?=\s*[:=](?:\s|$|[^:/]))/ },
+  json: { line: '//', block: ['/*', '*/'], quotes: '"', kw: new Set(), json: true },
+  css: { block: ['/*', '*/'], quotes: '"\'', kw: new Set(), key: /^(\s*)([\w-]+|[$@][\w-]+)(?=\s*:[^{]*$)/ },
   markup: { block: ['<!--', '-->'], quotes: '"\'', kw: new Set(), tags: true },
   md: { md: true },
   diff: { diff: true },
@@ -133,6 +143,13 @@ function tokenizeDiff(line) {
   return { st: new Array(line.length).fill(st), state: false };
 }
 
+// A built-in type, a TypeScript type after ":" or "<", or a CapitalisedName.
+function isType(lang, word, line, i) {
+  if (lang.types?.has(word)) return line[i - 1] !== '.';
+  if (lang.annotations?.has(word)) return /[:<|]\s*$/.test(line.slice(0, i));
+  return !!lang.caps && /^[A-Z][A-Za-z\d]*[a-z]/.test(word) && !CONSTS.has(word);
+}
+
 export function tokenize(line, lang, state) {
   if (lang.md) return tokenizeMd(line, state);
   if (lang.diff) return tokenizeDiff(line);
@@ -157,6 +174,13 @@ export function tokenize(line, lang, state) {
     }
     fill(0, end + lang.block[1].length, T.hlComment);
     i = end + lang.block[1].length;
+  }
+  if (lang.key && i === 0 && T.hlProperty) {
+    const m = line.match(lang.key);
+    if (m) {
+      fill(m[1].length, m[0].length, T.hlProperty);
+      i = m[0].length;
+    }
   }
   while (i < n) {
     const c = line[i];
@@ -188,7 +212,7 @@ export function tokenize(line, lang, state) {
     if (lang.quotes.includes(c)) {
       let j = i + 1;
       while (j < n && line[j] !== c) j += line[j] === '\\' ? 2 : 1;
-      fill(i, j + 1, T.hlString);
+      fill(i, j + 1, lang.json && T.hlProperty && /^\s*:/.test(line.slice(j + 1)) ? T.hlProperty : T.hlString);
       i = j + 1;
       continue;
     }
@@ -234,12 +258,16 @@ export function tokenize(line, lang, state) {
       if (!lang.tags && !lang.ci && word.includes('-')) word = word.slice(0, word.indexOf('-')) || word;
       const key = lang.ci ? word.toLowerCase() : word;
       if (lang.hdl && word[0] === '$') fill(i, i + word.length, T.hlFunc); // $display, $finish
+      else if (T.hlType && isType(lang, word, line, i)) fill(i, i + word.length, T.hlType);
       else if (lang.kw.has(key)) fill(i, i + word.length, T.hlKeyword);
       else if (CONSTS.has(word)) fill(i, i + word.length, T.hlConst);
+      else if (T.hlNamed && lang.caps && /^[A-Z][A-Z\d]*_?[A-Z\d_]+$/.test(word)) fill(i, i + word.length, T.hlNamed);
+      else if (T.hlProperty && lang.tags && line[i + word.length] === '=') fill(i, i + word.length, T.hlProperty);
       else if (lang.calls && /^\s*\(/.test(line.slice(i + word.length))) fill(i, i + word.length, T.hlFunc);
       i += word.length;
       continue;
     }
+    if (lang.ops && T.hlOperator && '+-*/%=<>!&|^~?'.includes(c)) st[i] = T.hlOperator;
     i++;
   }
   return { st, state: false };

@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { winMouseInput } from './winconsole.js';
+import { hasTruecolor } from './theme.js';
 import { LEAVE_SCREEN, connect, logPath, readMessages, send, sessionInfo, sessionNames } from './session.js';
 
 // The foreground half of a session: connects this terminal to a background
@@ -48,6 +49,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   const stdin = process.stdin;
   const stdout = process.stdout;
   let reason = null;
+  let cursorSet = false; // a theme changed the cursor colour
   stdin.setRawMode(true);
   if (loadConfig().cfg?.mouse !== false) winMouseInput();
   stdin.setEncoding('utf8');
@@ -58,11 +60,14 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   for (const sig of ['SIGHUP', 'SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 
   readMessages(sock, (m) => {
-    if (m.t === 'out') stdout.write(m.d);
+    if (m.t === 'out') {
+      if (m.d.includes('\x1b]12;')) cursorSet = true;
+      stdout.write(m.d);
+    }
     else if (m.t === 'bye') reason = m.reason;
   });
   sock.on('close', () => {
-    if (!reason || reason === 'crashed') stdout.write(LEAVE_SCREEN);
+    if (!reason || reason === 'crashed') stdout.write((cursorSet ? '\x1b]112\x07' : '') + LEAVE_SCREEN);
     try {
       stdin.setRawMode(false);
     } catch {
@@ -79,7 +84,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
     if (text) stdout.write(text + '\n');
     process.exit(reason === 'crashed' || !reason ? 1 : 0);
   });
-  send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, created, open });
+  send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, truecolor: hasTruecolor(), created, open });
 }
 
 export async function list() {

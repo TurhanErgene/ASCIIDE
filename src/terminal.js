@@ -2,6 +2,7 @@ import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import xterm from '@xterm/headless';
+import { paneColors } from './theme.js';
 
 // One embedded terminal: a real shell on a pseudo-terminal, whose output is
 // parsed by xterm.js (the emulator VS Code uses) into a cell grid we draw.
@@ -55,14 +56,11 @@ function cellStyle(c) {
   if (c.isInverse()) s += ';7';
   if (c.isInvisible()) s += ';8';
   if (c.isStrikethrough()) s += ';9';
-  if (c.isFgRGB()) {
-    const v = c.getFgColor();
-    s += `;38;2;${(v >> 16) & 255};${(v >> 8) & 255};${v & 255}`;
-  } else if (c.isFgPalette()) s += `;38;5;${c.getFgColor()}`;
-  if (c.isBgRGB()) {
-    const v = c.getBgColor();
-    s += `;48;2;${(v >> 16) & 255};${(v >> 8) & 255};${v & 255}`;
-  } else if (c.isBgPalette()) s += `;48;5;${c.getBgColor()}`;
+  const hex = (v) => `#${v.toString(16).padStart(6, '0')}`;
+  const fg = c.isFgRGB() ? hex(c.getFgColor()) : c.isFgPalette() ? c.getFgColor() : null;
+  const bg = c.isBgRGB() ? hex(c.getBgColor()) : c.isBgPalette() ? c.getBgColor() : null;
+  const col = paneColors(fg, bg);
+  if (col) s += `;${col}`;
   return s.slice(1);
 }
 

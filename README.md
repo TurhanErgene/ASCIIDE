@@ -15,6 +15,7 @@ any server you can SSH into, with VS Code-like keys.
 - **Search** in every file, and open any file by typing part of its name
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
+- **Eight colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
 Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has used it there yet.
@@ -123,7 +124,7 @@ and errors appear too:
 
 `F1`, then *Settings: Open settings file*. It lives at
 `~/.config/asciide/config.json`, explains each option, and applies when you
-save: shell, colours, tab size, layout, hidden folders, language servers and
+save: shell, colour theme, tab size, layout, hidden folders, language servers and
 your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
 
 ```jsonc
@@ -134,10 +135,36 @@ your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
 }
 ```
 
+### Colour themes
+
+`F1`, then *Settings: Choose colour theme* (or `Ctrl+K Ctrl+T` outside a shell)
+lists them. Moving through the list shows each one at once; `Enter` keeps it and
+saves it in your settings, `Esc` goes back.
+
+![Asciide in its eight themes](docs/themes.png)
+
+`default` draws on your terminal's own background; the others paint theirs, and
+give the shells matching colours. `"colors"` changes single colours on top:
+
+```jsonc
+{
+  "theme": "midnight",
+  "colors": { "comment": "#8fa3c8", "accent": 208 }
+}
+```
+
+Themes use 24-bit colour where the terminal says it has it, and the nearest of
+the 256 standard colours otherwise. Over SSH that is usually not passed on: if
+your terminal has 24-bit colour, put `export COLORTERM=truecolor` in the
+server's shell profile.
+
+### Environment variables
+
 | Variable | Effect |
 | --- | --- |
 | `ASCIIDE_SHELL` | shell for new terminals |
-| `NO_COLOR` | draw without colour |
+| `NO_COLOR` | draw without colour, whatever the theme |
+| `COLORTERM` | `truecolor` uses 24-bit colour, anything else the 256-colour palette |
 | `ASCIIDE_KEYLOG=file` | log every key to `file`, to debug a terminal. It records what you type, passwords too |
 
 ## Develop
@@ -149,8 +176,8 @@ npm run e2e     # runs Asciide in a pseudo-terminal and types at it
 
 [test-env](test-env/README.md) has a throwaway Linux box in Docker for trying
 it over real SSH. `src/app.js` holds the layout and key handling; `src/screen.js`
-draws, `src/input.js` parses keys, `src/server.js` and `src/client.js` run the
-sessions.
+draws, `src/themes.js` has the colour themes, `src/input.js` parses keys,
+`src/server.js` and `src/client.js` run the sessions.
 
 ## License
 
