@@ -16,7 +16,7 @@ const file = path.join(dir, 'config.json');
 process.env.ASCIIDE_CONFIG = file;
 
 const { THEMES, THEME_NAMES } = await import('../src/themes.js');
-const { COLOR_NAMES, T, contrast, hasTruecolor, nearest256, paneColors, setColors, themeColors } = await import('../src/theme.js');
+const { COLOR_NAMES, T, contrast, hasTruecolor, nearest256, paneColors, rgbOf, setColors, themeColors } = await import('../src/theme.js');
 const { TEMPLATE, normalize, parseJsonc, setValue } = await import('../src/config.js');
 const { detectLang, tokenize } = await import('../src/highlight.js');
 const { Screen } = await import('../src/screen.js');
@@ -252,3 +252,31 @@ test('NO_COLOR: no theme adds colour', () => {
 });
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+// How different two colours look, in OKLab; about 2 is just noticeable.
+function distance(a, b) {
+  const lab = (v) => {
+    const [r, g, b] = rgbOf(v).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  };
+  const [x, y] = [lab(a), lab(b)];
+  return Math.hypot(...x.map((v, i) => v - y[i])) * 100;
+}
+
+test('ember, dusk and phosphor keep the kinds of words clearly apart', () => {
+  const kinds = ['foreground', 'keyword', 'string', 'comment', 'number', 'function', 'type', 'namedConstant', 'operator', 'property'];
+  for (const name of ['ember', 'dusk', 'phosphor']) {
+    for (const rich of [true, false]) {
+      const c = themeColors(name, {}, rich);
+      for (const [i, a] of kinds.entries()) {
+        for (const b of kinds.slice(i + 1)) {
+          const d = distance(c[a], c[b]);
+          assert.ok(d >= (rich ? 9 : 7), `${name} (${rich ? '24-bit' : '256 colours'}): ${a} and ${b} look alike, ${d.toFixed(1)}`);
+        }
+      }
+    }
+  }
+});

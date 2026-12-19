@@ -76,49 +76,49 @@ const midnight = {
 };
 
 const ember = {
-  background: '#1d1613', foreground: '#e8dccb', cursor: '#ff9d5c',
+  background: '#1d1613', foreground: '#f3e8da', cursor: '#ff9d5c',
   accent: '#ff9d5c', onAccent: '#1a120e', border: '#65503f', title: '#a8927f',
   bar: '#3a2c24', barText: '#e0d0bc', barDim: '#b5a08d', key: '#f6c744',
   explorer: '#b5c26a', editor: '#ff9d5c', terminal: '#f6c744', chord: '#e88fa6',
   flash: '#ffe2a0', error: '#96281e', errorText: '#ffffff', tab: '#5f4a3d', tabText: '#ffffff',
   folder: '#ffb37a', selection: '#6b4022', selectionText: '#ffffff', selectionDim: '#42312a',
-  text: '#dccbb6', dim: '#94806f', gutter: '#7a6656', match: '#6e5a12', matchText: '#fff6d8',
+  text: '#eadccb', dim: '#94806f', gutter: '#7a6656', match: '#6e5a12', matchText: '#fff6d8',
   input: '#4c3a30', inputText: '#ffffff', overlay: '#2c211b', overlayText: '#e8dccb', overlayDim: '#ad9784',
   added: '#b5c26a', removed: '#ff8066', warning: '#f6c744',
-  keyword: '#ff8f6b', string: '#c3c96f', comment: '#94806f', number: '#e3a6c0', constant: '#f0a0b0',
-  function: '#f6c977', tag: '#ff9d5c', heading: '#ffb37a',
-  type: '#8fc7b0', namedConstant: '#f0bfcb', operator: '#d3a889', property: '#e6bb94',
+  keyword: '#ff7850', string: '#a5cc55', comment: '#94806f', number: '#d896f5', constant: '#ff8fae',
+  function: '#ffd152', tag: '#ff9d5c', heading: '#ffb37a',
+  type: '#5fd0bb', namedConstant: '#ffaed2', operator: '#c0977c', property: '#ffb27c',
 };
 
 const dusk = {
-  background: '#1e1a2b', foreground: '#e2dcf0', cursor: '#e58cc5',
+  background: '#1e1a2b', foreground: '#f0ebfa', cursor: '#e58cc5',
   accent: '#e58cc5', onAccent: '#17131f', border: '#584e78', title: '#9f95bd',
   bar: '#352e4c', barText: '#d8d0ea', barDim: '#a79dc6', key: '#f2c58a',
   explorer: '#8fd0c0', editor: '#e58cc5', terminal: '#f2c58a', chord: '#9fb8ff',
   flash: '#ffe6b8', error: '#a82c54', errorText: '#ffffff', tab: '#574d78', tabText: '#ffffff',
   folder: '#b7a2ff', selection: '#51437f', selectionText: '#ffffff', selectionDim: '#3b3355',
-  text: '#d3cbe6', dim: '#8d83ab', gutter: '#716797', match: '#705829', matchText: '#fff6d8',
+  text: '#e2dbf2', dim: '#8d83ab', gutter: '#716797', match: '#705829', matchText: '#fff6d8',
   input: '#463d64', inputText: '#ffffff', overlay: '#292339', overlayText: '#e2dcf0', overlayDim: '#a79dc6',
   added: '#8fd0a8', removed: '#ff87a0', warning: '#f2c58a',
-  keyword: '#e58cc5', string: '#9fd6b5', comment: '#8d83ab', number: '#f2b08a', constant: '#ff9db0',
-  function: '#9fb8ff', tag: '#e58cc5', heading: '#f2c58a',
-  type: '#86d3e0', namedConstant: '#f7cfb4', operator: '#b9a9dd', property: '#c9b8ff',
+  keyword: '#ff74c4', string: '#7fe39b', comment: '#8d83ab', number: '#ffa45c', constant: '#ff8296',
+  function: '#7cabff', tag: '#ff74c4', heading: '#f2c58a',
+  type: '#58dcec', namedConstant: '#ffe08a', operator: '#b3a3c4', property: '#d3acff',
 };
 
-// One hue, like an old green screen.
+// An old green screen, with amber and cyan to tell words apart.
 const phosphor = {
-  background: '#06120a', foreground: '#8fe39a', cursor: '#d7ff9a',
+  background: '#06120a', foreground: '#c9f0cd', cursor: '#d7ff9a',
   accent: '#5dff86', onAccent: '#041008', border: '#2a6d3d', title: '#5fae6e',
   bar: '#153a20', barText: '#8fe39a', barDim: '#6dbb7c', key: '#d7ff9a',
   explorer: '#5fd08a', editor: '#5dff86', terminal: '#b8f56a', chord: '#f0ffb0',
   flash: '#eaffc0', error: '#8f3018', errorText: '#ffffff', tab: '#1f5a32', tabText: '#eaffea',
   folder: '#5dff86', selection: '#17602f', selectionText: '#eaffea', selectionDim: '#174526',
-  text: '#8fe39a', dim: '#4f965e', gutter: '#3f7f4f', match: '#4f5f0c', matchText: '#f6ffd8',
+  text: '#b9e6be', dim: '#4f965e', gutter: '#3f7f4f', match: '#4f5f0c', matchText: '#f6ffd8',
   input: '#1d5030', inputText: '#eaffea', overlay: '#0d2615', overlayText: '#8fe39a', overlayDim: '#6dbb7c',
   added: '#8dffad', removed: '#ffab7a', warning: '#f2f07a',
-  keyword: '#d7ff9a', string: '#4fd0a0', comment: '#4f965e', number: '#b8f56a', constant: '#b8f56a',
-  function: '#5dff86', tag: '#5dff86', heading: '#d7ff9a',
-  type: '#7fe8c8', namedConstant: '#c8f5a8', operator: '#6dbb7c', property: '#a8e8b0',
+  keyword: '#f2ff7a', string: '#1fcfa6', comment: '#4f965e', number: '#ffa53d', constant: '#ff8a5c',
+  function: '#3dff70', tag: '#3dff70', heading: '#f2ff7a',
+  type: '#62e4f2', namedConstant: '#ffd08a', operator: '#8aab8e', property: '#a3cf3e',
 };
 
 const daylight = {
