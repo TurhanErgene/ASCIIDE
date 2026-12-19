@@ -24,6 +24,7 @@ import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js'
 import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
+import { addFile } from './recent.js';
 import { ENTER_SCREEN, LEAVE_SCREEN, MOUSE_OFF, MOUSE_ON } from './session.js';
 
 export const VERSION = '0.2.0';
@@ -1268,6 +1269,7 @@ export class App {
       return this.flash(`! cannot open ${path.basename(p)}: ${e.code || e.message}`);
     }
     this.placeDoc(doc);
+    if (this.session && this.wins.includes(doc) && p !== configPath()) addFile(p, this.cwd);
     if (this.wins.includes(doc)) this.lspFor(doc); // start the language server early, for errors
   }
 

@@ -36,6 +36,7 @@ No compiler is needed: the terminal library ships prebuilt binaries.
 ## Use it
 
 ```sh
+acd               # pick: this folder, a running session, or a recent folder or file
 acd .             # open this folder, or go back to its running session
 acd notes.md      # open a file
 acd ls            # list running sessions

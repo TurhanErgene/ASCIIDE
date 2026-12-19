@@ -21,14 +21,14 @@ let exited = null;
 let cursorColor = null; // set by a theme (OSC 12)
 
 // Start Asciide in a fresh pseudo-terminal (a new "window" for the user).
-function launch(args) {
+function launch(args, cwd = root) {
   term = new xterm.Terminal({ cols, rows, allowProposedApi: true });
   exited = null;
   const p = pty.spawn(process.execPath, [path.join(root, 'bin', 'asciide.js'), ...args], {
     name: 'xterm-256color',
     cols,
     rows,
-    cwd: root,
+    cwd,
     env: { ...process.env, TERM: 'xterm-256color' },
     // The console built into Windows drops the code that resets the cursor
     // colour; the newer one, as in Windows Terminal, passes it on.
@@ -45,9 +45,9 @@ function launch(args) {
   proc = p;
 }
 const SESSION = `e2e-${process.pid}`;
-// The themes scenario saves settings: give it a file of its own.
-if (scenarioName === 'themes') process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
-if (!['persist', 'restart'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+// Settings and recent files of its own: the run must not touch the user's.
+process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
+if (!['persist', 'restart', 'start'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -328,6 +328,55 @@ const scenarios = {
       await send('y', 1500);
     }
     expect('quitting still works', () => exited && exited.exitCode === 0);
+  },
+
+  async start() {
+    // `acd` on its own: a list to pick from.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-start-'));
+    for (const d of ['first', 'second']) fs.mkdirSync(path.join(dir, d));
+    fs.writeFileSync(path.join(dir, 'second', 'notes.txt'), 'hello notes\n');
+    launch([path.join(dir, 'second', 'notes.txt')]);
+    await sleep(5000);
+    await send('\x1bd', 1200);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    snap('start screen');
+    if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, 'start.json'));
+    expect('offers this folder first', (t) => />\s+Open first/.test(t));
+    expect('lists the running session', (t) => /RUNNING SESSIONS[^]*second/.test(t));
+    expect('lists the recent file', (t) => /RECENT FILES[^]*notes\.txt/.test(t));
+    await type('second', 300);
+    await send(keys.enter, 2500);
+    expect('Enter goes back to the session', (t) => t.includes('hello notes') && t.includes('[second]'));
+    await send(keys.altQ, 300);
+    await send('y', 2000);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    expect('the ended session is now a recent folder', (t) => /RECENT FOLDERS[^]*second/.test(t) && !t.includes('RUNNING SESSIONS\n|    second'));
+    await send(keys.enter, 5000);
+    expect('Enter opens this folder', (t) => t.includes('[first]') && t.includes('EXPLORER'));
+    await type('echo typed-ok\r', 2000);
+    expect('keys reach it', (t) => t.includes('typed-ok'));
+    await send('\x1bd', 1200);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    snap('this folder has a session');
+    expect('offers to go back or a new session', (t) => t.includes('Go back to first') && t.includes('New session'));
+    await send(keys.down, 200);
+    await send(keys.enter, 5000);
+    expect('a second session for the folder', (t) => t.includes('[first-2]'));
+    await send(keys.altQ, 300);
+    await send('y', 2000);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    await send(keys.enter, 2000);
+    await send(keys.altQ, 300);
+    await send('y', 2000);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    await send(keys.esc, 2000);
+    snap('after Esc');
+    expect('Esc leaves', () => exited && exited.exitCode === 0);
   },
 
   async split() {

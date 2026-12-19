@@ -1,9 +1,12 @@
 import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { addFolder, forget, samePath } from './recent.js';
 
 const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
 
+  acd                   pick: this folder, a running session, or a folder
+                        or file you had open lately
   acd .                 open this folder (like "code ."), or go back to
                         the session already running for it
   acd FOLDER | FILE     open a folder, or a file in its folder
@@ -48,8 +51,6 @@ function targetArg(args) {
   return { cwd: inside ? here : path.dirname(p), open: p };
 }
 
-const samePath = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
-
 // The session for a folder: the one already running for it, else the
 // folder's name, numbered when another folder of that name holds it.
 export async function sessionFor(cwd, { cleanName, sessionInfo }) {
@@ -60,6 +61,49 @@ export async function sessionFor(cwd, { cleanName, sessionInfo }) {
     if (!info || samePath(path.resolve(info.cwd), cwd)) return name;
   }
   return base;
+}
+
+// A name for one more session on a folder that has one already.
+export async function freshName(cwd, { cleanName, sessionInfo }) {
+  const base = cleanName(path.basename(cwd));
+  for (let i = 1; ; i++) {
+    const name = i === 1 ? base : cleanName(`${base.slice(0, 36)}-${i}`);
+    if (!(await sessionInfo(name))) return name;
+  }
+}
+
+// Open a folder (and a file in it): in its session, or in this terminal only.
+async function openFolder({ cwd, open = null, named = null, fresh = false, noServer = false }) {
+  addFolder(cwd);
+  if (noServer) {
+    const { App } = await import('./app.js');
+    const app = new App({ cwd });
+    app.start();
+    if (open) app.openPath(open);
+    return;
+  }
+  const s = await import('./session.js');
+  const name = named ? s.cleanName(named) : await (fresh ? freshName : sessionFor)(cwd, s);
+  return (await import('./client.js')).attach(name, { cwd, open });
+}
+
+// `acd` on its own: ask what to open.
+async function startScreen(noServer) {
+  const { sessionNames, sessionInfo } = await import('./session.js');
+  const { runStart } = await import('./start.js');
+  const { codeStamp } = await import('./build.js');
+  const cwd = process.cwd();
+  let note = '';
+  for (;;) {
+    const sessions = noServer ? [] : (await Promise.all(sessionNames().map((n) => sessionInfo(n)))).filter(Boolean);
+    const go = await runStart({ cwd, sessions, stamp: codeStamp(), note });
+    if (!go) return process.exit(0);
+    if (go.session) return (await import('./client.js')).attach(go.session);
+    const gone = [go.folder, go.file].find((p) => p && !fs.existsSync(p));
+    if (!gone) return openFolder({ cwd: go.folder, open: go.file, fresh: go.fresh, noServer });
+    forget(gone);
+    note = `not there any more: ${gone}`;
+  }
 }
 
 // Running Asciide inside one of its own shells would show Asciide inside Asciide, with
@@ -121,20 +165,15 @@ export async function main(argv) {
 
   needTTY();
   notInsideItself();
+  if (!argv.length || (argv.length === 1 && argv[0] === '--no-server')) {
+    process.title = 'acd';
+    return startScreen(argv.length > 0 || env('_NO_SERVER') === '1');
+  }
   const sIdx = argv.findIndex((a) => a === '-s' || a === '--session');
   const named = sIdx >= 0 ? argv[sIdx + 1] : null;
   const rest = argv.filter((a, i) => i !== sIdx && i !== sIdx + 1 || sIdx < 0);
   const { cwd, open } = targetArg(rest);
   const noServer = rest.includes('--no-server') || env('_NO_SERVER') === '1';
   process.title = 'acd';
-  if (noServer) {
-    const { App } = await import('./app.js');
-    const app = new App({ cwd });
-    app.start();
-    if (open) app.openPath(open);
-    return;
-  }
-  const { sessionInfo } = await import('./session.js');
-  const name = named ? cleanName(named) : await sessionFor(cwd, { cleanName, sessionInfo });
-  return (await client()).attach(name, { cwd, open });
+  return openFolder({ cwd, open, named, noServer });
 }
