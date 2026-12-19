@@ -861,8 +861,10 @@ export class Doc {
       else scr.text(r.x + digits + 2, y, '| ', gst);
       this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
-    // The terminal shows one cursor; draw the others.
+    // The terminal shows one cursor; draw the others. Not at a selection: the
+    // block would look like one more selected character.
     for (const c of this.extra) {
+      if (range(c)) continue;
       const x = visCol(this.lines[c.cy], c.cx) - this.scrollX;
       const y = c.cy - this.top;
       if (x < 0 || x >= tw || y < 0 || y >= r.h) continue;
