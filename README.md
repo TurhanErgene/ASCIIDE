@@ -15,7 +15,9 @@ any server you can SSH into, with VS Code-like keys.
 - **Search** in every file, and open any file by typing part of its name
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
-- **Eight colour themes,** dark, light and high contrast
+- **Finds secrets:** with [pwnls](https://github.com/TurhanErgene/pwnls), it marks
+  API keys and `.env` files and asks before you commit one
+- **Nine colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
 Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has used it there yet.
@@ -168,6 +170,23 @@ project's settings for it. A tool installed in the project (`node_modules`,
 sets another tool for a file extension. A formatter from a project runs that
 project's code, so be careful in folders you do not trust.
 
+## Secrets
+
+Install [pwnls](https://github.com/TurhanErgene/pwnls), a small scanner by the
+same author, and Asciide warns you before a key ends up in git:
+
+```sh
+pipx install git+https://github.com/TurhanErgene/pwnls
+```
+
+- Files with a secret that git has or would commit get a red `!` in the tree.
+- Committing in the git panel asks first when a secret is staged.
+- `F1`, then *Git: Scan for secrets* lists all of them; `Enter` goes to the line.
+
+The scan runs on your machine, and only on its own inside git repositories. Is
+pwnls not on your `PATH`? Set `"pwnls": ["python", "/path/to/pwnls.py"]`.
+`"pwnls": false` turns all of it off.
+
 ## Settings
 
 `F1`, then *Settings: Open settings file*. It lives at
@@ -189,7 +208,7 @@ your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
 lists them. Moving through the list shows each one at once; `Enter` keeps it and
 saves it in your settings, `Esc` goes back.
 
-![Asciide in its eight themes](docs/themes.png)
+![Asciide's colour themes](docs/themes.png)
 
 `default` draws on your terminal's own background; the others paint theirs, and
 give the shells matching colours. `"colors"` changes single colours on top:

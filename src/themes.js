@@ -121,6 +121,22 @@ const phosphor = {
   type: '#62e4f2', namedConstant: '#ffd08a', operator: '#8aab8e', property: '#a3cf3e',
 };
 
+// The colours of pwn.the.system: neon green on black, red for what is risky.
+const pwn = {
+  background: '#050805', foreground: '#d6ffe0', cursor: '#00ff41',
+  accent: '#00ff41', onAccent: '#001a06', border: '#1f6b36', title: '#4fae68',
+  bar: '#0f2416', barText: '#a9f5bb', barDim: '#63b87a', key: '#00ff41',
+  explorer: '#00ff41', editor: '#00ff41', terminal: '#eafff0', chord: '#ff5566',
+  flash: '#eafff0', error: '#96101f', errorText: '#ffffff', tab: '#174f28', tabText: '#eafff0',
+  folder: '#00ff41', selection: '#0b5a24', selectionText: '#ffffff', selectionDim: '#123a1e',
+  text: '#bdf0c9', dim: '#4c9260', gutter: '#357548', match: '#6b1420', matchText: '#ffe9eb',
+  input: '#14401f', inputText: '#eafff0', overlay: '#0a180e', overlayText: '#a9f5bb', overlayDim: '#63b87a',
+  added: '#00ff41', removed: '#ff5566', warning: '#ffd24a',
+  keyword: '#00ff41', string: '#9be8ad', comment: '#4c9260', number: '#ff8a94', constant: '#ff6b78',
+  function: '#f2fff5', tag: '#00ff41', heading: '#00ff41',
+  type: '#3fe0c5', namedConstant: '#ffb3ba', operator: '#7fa88b', property: '#c8e86b',
+};
+
 const daylight = {
   background: '#ffffff', foreground: '#24292f', cursor: '#0b62c4',
   accent: '#0b62c4', onAccent: '#ffffff', border: '#a9b5c3', title: '#5c6875',
@@ -168,12 +184,24 @@ const contrast = {
 };
 
 // In the order the theme picker shows them.
+// Two characters a pixel: a terminal's characters are about twice as tall as wide.
+const SKULL = [
+  '#......#####......',
+  '.#....#######.....',
+  '..#...#..#..#.....',
+  '...#..#..#..#.....',
+  '..#...###.###.....',
+  '.#.....#####......',
+  '#......#.#.#..####',
+].map((l) => l.replace(/./g, (c) => (c === '#' ? '##' : '  ')));
+
 export const THEMES = {
   default: { about: 'the original dark look', colors: standard },
   midnight: { about: 'dark, deep blue', colors: midnight },
   ember: { about: 'dark, warm brown and orange', colors: ember, low: { selection: 52, border: 240 } },
   dusk: { about: 'dark, violet and pink', colors: dusk, low: { selection: 54, tab: 240 } },
   phosphor: { about: 'dark, green screen', colors: phosphor, low: { border: 22, tab: 22, tabText: 231, selectionText: 231, error: 88 } },
+  pwn: { about: 'dark, neon green on black', colors: pwn, logo: SKULL, low: { border: 22, bar: 234, tab: 22, tabText: 231, selection: 22, selectionDim: 235, match: 52, error: 88 } },
   daylight: { about: 'light, white', colors: daylight, low: { key: 88, bar: 254 } },
   paper: { about: 'light, warm cream', colors: paper, low: { background: 230, bar: 187, overlay: 187, selection: 222, selectionDim: 187, tab: 180, match: 220, accent: 124, editor: 124, tag: 124, heading: 124, error: 88, keyword: 89, flash: 88 } },
   contrast: { about: 'high contrast, on black', colors: contrast },

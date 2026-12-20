@@ -26,6 +26,7 @@ import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
 import { formatterFor, mapCursor, runFormatter } from './format.js';
+import { ABOUT, SecretMarks, pwnlsCommand, scan, scanStaged } from './pwnls.js';
 import { VERSION, checkLatest, isNewer, newerVersion } from './update.js';
 import { ENTER_SCREEN, LEAVE_SCREEN, MOUSE_OFF, MOUSE_ON } from './session.js';
 
@@ -164,7 +165,8 @@ Explorer
   r / F2         rename                d / Del   delete (asks first)
   y              copy path             R         refresh
   Letters at the right are git's: M changed, A added (staged), ? new,
-  R renamed, U conflict; * marks a folder with changes inside.
+  R renamed, U conflict; * marks a folder with changes inside. A red ! is a
+  secret that git has or would commit (needs pwnls: F1 > Scan for secrets).
 
 Git ({git})
   Up/Down j/k    move                  Enter / d  show the diff in a window
@@ -276,7 +278,10 @@ export class App {
     this.lspTimer = null;
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
     this.git = new GitView(cwd);
-    this.explorer.marks = new GitMarks(cwd, () => this.requestRender());
+    this.explorer.marks = new GitMarks(cwd, () => {
+      this.requestRender();
+      this.markSecrets();
+    });
     this.clip = null; // { text, line }
     this.lastSearch = '';
     this.panelRatio = 0.4;
@@ -341,7 +346,7 @@ export class App {
     this.setTheme(this.theme);
     this.scr.resize(out.columns || 80, out.rows || 24);
     this.renderNow();
-    this.explorer.marks.poll(true);
+    this.explorer.marks.poll(true).then(() => this.markSecrets());
     this.checkCode(true);
     this.checkUpdate();
     clearTimeout(this.detectTimer);
@@ -784,7 +789,10 @@ export class App {
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
     this.lspTouch(d, k.ctrl && k.name === 's');
-    if (k.ctrl && !k.alt && k.name === 's') this.formatSaved(d);
+    if (k.ctrl && !k.alt && k.name === 's') {
+      this.formatSaved(d);
+      this.markSecrets();
+    }
     const typed = k.ch && !k.ctrl && !k.alt;
     if (typed || (this.comp && k.name === 'backspace' && !k.ctrl && !k.alt)) this.complete(d, false, typed ? k.ch : '');
     else this.comp = null;
@@ -1176,7 +1184,7 @@ export class App {
   flash(text, ms = 3500) {
     const error = text.startsWith('! ');
     this.note = { text: error ? text.slice(2) : text, error, until: Date.now() + ms };
-    setTimeout(() => this.requestRender(), ms + 100);
+    setTimeout(() => this.requestRender(), ms + 100).unref?.();
   }
 
   ask(text, onKey) {
@@ -1791,6 +1799,7 @@ export class App {
     try {
       this.flash(d.save() || `saved ${d.title}`);
       this.formatSaved(d);
+      this.markSecrets();
     } catch (e) {
       this.flash(`! ${e.message}`);
     }
@@ -1861,6 +1870,90 @@ export class App {
     this.setFocus('explorer'); // keep browsing the list; W then N scrolls the diff
   }
 
+  // Keep the marks for secrets up to date, in git repositories only (a home
+  // folder would take forever). Quiet, and less often where a scan is slow.
+  markSecrets() {
+    if (!this.attached || this.exiting || !this.explorer.marks.root || this.secretTimer) return;
+    const cmd = pwnlsCommand(this.cfg?.pwnls);
+    if (!cmd) return void (this.explorer.secrets = null);
+    this.secretTimer = setTimeout(async () => {
+      const t0 = Date.now();
+      try {
+        this.showSecrets((await scan(cmd, this.cwd, 60000)).found);
+      } catch {
+        /* said when the user asks for a scan */
+      }
+      this.secretNext = Date.now() + (Date.now() - t0) * 10;
+      this.secretTimer = null;
+    }, Math.max(800, (this.secretNext || 0) - Date.now()));
+    this.secretTimer.unref?.();
+  }
+
+  showSecrets(found) {
+    this.explorer.secrets = new SecretMarks(found, this.cwd);
+    this.requestRender();
+  }
+
+  // F1 > Scan for secrets: list what pwnls finds.
+  async scanSecrets() {
+    if (this.cfg?.pwnls === false) return this.flash('! scanning is turned off in the settings ("pwnls": false)');
+    const cmd = pwnlsCommand(this.cfg?.pwnls);
+    if (!cmd) {
+      const have = this.wins.findIndex((d) => d && d.title === 'secrets' && !d.file);
+      return have >= 0 ? this.selectWindow(have) : this.placeDoc(new Doc({ title: 'secrets', text: ABOUT, readOnly: true }));
+    }
+    this.flash('looking for secrets with pwnls ...', 120000);
+    try {
+      const { found, skipped } = await scan(cmd, this.cwd);
+      const left = skipped ? `   not checked: ${skipped}` : '';
+      this.showSecrets(found);
+      if (!found.length) return this.flash(`no secrets found${left}`, 8000);
+      this.flash(`${found.length} secret${found.length === 1 ? '' : 's'} found${left}`, 8000);
+      const order = { committed: 0, exposed: 1, safe: 2 };
+      const say = { committed: 'STAGED OR IN GIT', exposed: 'git would commit it', safe: 'not in git' };
+      const items = found.sort((a, b) => order[a.state] - order[b.state]).map((f) => ({
+        label: `${this.rel(f.path)}${f.line ? `:${f.line}` : ''}  ${f.kind}`,
+        keys: say[f.state],
+        run: () => {
+          this.openPath(f.path);
+          if (f.line && this.curDoc()?.file === f.path) this.curDoc().gotoLine(f.line);
+        },
+      }));
+      this.palette = new Palette(items, { title: 'SECRETS', note: ' found by pwnls' });
+    } catch (e) {
+      this.flash(`! pwnls could not scan: ${e.message}`, 8000);
+    } finally {
+      this.requestRender();
+    }
+  }
+
+  // Before a commit: ask when pwnls sees a secret in it. Resolves to
+  // { go, note }.
+  async checkStaged(root) {
+    const cmd = pwnlsCommand(this.cfg?.pwnls);
+    if (!cmd) return { go: true, note: '' };
+    let found;
+    try {
+      found = await scanStaged(cmd, root);
+    } catch (e) {
+      return { go: true, note: `   (not checked for secrets: ${e.message})` };
+    }
+    if (!found.length) return { go: true, note: '' };
+    const [f] = found;
+    const more = found.length > 1 ? ` and ${found.length - 1} more` : '';
+    this.git.busy = ''; // detaching here drops the question, and the commit
+    return new Promise((resolve) => {
+      this.ask(`Commit a SECRET?   y yes   n no   ${f.path}${f.line ? `:${f.line}` : ''} (${f.kind})${more}`, (k) => {
+        const go = k.name === 'y';
+        if (!go && k.name !== 'n' && k.name !== 'escape') return false;
+        if (!go) this.flash('nothing committed   F1 > Scan for secrets lists them');
+        resolve({ go, note: '' });
+        return true;
+      });
+      this.requestRender();
+    });
+  }
+
   gitCommit() {
     const g = this.git;
     g.refresh();
@@ -1875,11 +1968,16 @@ export class App {
         g.busy = 'committing...';
         this.requestRender();
         try {
+          const { go, note } = await this.checkStaged(g.root);
+          if (!go) {
+            g.busy = '';
+            return this.requestRender();
+          }
           const r = await gitAsync(g.root, ['commit', '-q', '-m', msg]);
           g.busy = '';
           g.refresh();
           this.branch.at = 0;
-          this.flash(r.ok ? `committed: ${msg}` : `! commit failed: ${(r.err || r.out).split('\n')[0]}`);
+          this.flash(r.ok ? `committed: ${msg}${note}` : `! commit failed: ${(r.err || r.out).split('\n')[0]}`);
         } catch (e) {
           g.busy = '';
           this.flash(`! commit failed: ${e.message}`);
@@ -2021,6 +2119,7 @@ export class App {
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
       { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
+      { label: 'Git: Scan for secrets (API keys, .env files)', keys: '', run: () => this.scanSecrets() },
       { label: 'View: Show / hide sidebar', keys: 'Ctrl+B', run: () => this.toggleSidebar() },
       { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh(), this.explorer.marks.poll(true)) },

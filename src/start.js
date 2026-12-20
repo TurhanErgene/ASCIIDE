@@ -8,6 +8,7 @@ import { forget, loadRecent, samePath } from './recent.js';
 import { Screen } from './screen.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 import { T, hasTruecolor, setColors } from './theme.js';
+import { THEMES } from './themes.js';
 import { VERSION, newerVersion } from './update.js';
 import { strWidth, truncate } from './width.js';
 
@@ -88,6 +89,7 @@ export class StartScreen {
     this.q = '';
     this.sel = 0;
     this.note = '';
+    this.logo = null; // lines of a theme's own drawing
     this.update = null; // a newer version, if there is one
     this.ending = null; // the session Del asks about
     this.filter();
@@ -165,7 +167,10 @@ export class StartScreen {
     const w = Math.min(84, W - 2);
     const listH = Math.max(1, Math.min(rows.length, H - 7));
     const x = Math.floor((W - w) / 2);
-    const y = Math.max(0, Math.floor((H - listH - 6) / 3));
+    const logo = this.logo && H >= listH + this.logo.length + 8 && W >= this.logo[0].length + 2 ? this.logo : [];
+    const tall = logo.length ? logo.length + 1 : 0;
+    const y = tall + Math.max(0, Math.floor((H - tall - listH - 6) / 3));
+    logo.forEach((l, i) => scr.text(Math.floor((W - l.length) / 2), y - tall + i, l, T.art));
     const h = listH + 5;
     for (let i = 1; i < w - 1; i++) {
       for (const [yy, c] of [[y, '='], [y + 2, '-'], [y + h - 2, '-']]) scr.set(x + i, yy, c, T.borderFocus);
@@ -229,6 +234,7 @@ export async function runStart({ cwd, load, end, stamp, note = '', input = proce
   };
   const view = new StartScreen(await items(), { cwd, onForget: (p) => forget(p) });
   view.note = note;
+  view.logo = THEMES[cfg?.theme]?.logo || null;
   const draw = () => {
     scr.clear();
     scr.flush(view.render(scr));

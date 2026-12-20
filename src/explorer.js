@@ -51,6 +51,7 @@ export class Explorer {
     this.top = 0;
     this.pageH = 10;
     this.marks = null; // GitMarks, when the app has them
+    this.secrets = null; // SecretMarks, when pwnls looked
     this.rebuild();
   }
 
@@ -178,10 +179,11 @@ export class Explorer {
       if (isSel) scr.fill(r.x, y, r.w, 1, ' ', rowStyle);
       const marker = n.dir ? (n.expanded ? 'v ' : '> ') : '  ';
       const label = ' '.repeat(n.depth * 2) + marker + n.name + (n.dir ? '/' : '');
-      const mark = (n !== this.root && r.w > 8 && this.marks?.get(n.path)) || '';
-      const st = isSel ? rowStyle : n.dir ? T.dir : T.file;
+      const risky = n !== this.root && r.w > 8 && !!this.secrets?.has(n);
+      const mark = risky ? '!' : (n !== this.root && r.w > 8 && this.marks?.get(n.path)) || '';
+      const st = isSel ? rowStyle : risky ? T.diagError : n.dir ? T.dir : T.file;
       const used = scr.text(r.x, y, truncate(label, mark ? r.w - 2 : r.w), st);
-      if (mark) scr.text(r.x + r.w - 1, y, mark, isSel ? rowStyle : this.marks.style(mark));
+      if (mark) scr.text(r.x + r.w - 1, y, mark, isSel ? rowStyle : risky ? T.diagError : this.marks.style(mark));
       if (n.error && !mark && used + 2 < r.w) scr.text(r.x + used + 1, y, truncate(`!${n.error}`, r.w - used - 1), isSel ? rowStyle : T.dim);
     }
   }
