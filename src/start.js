@@ -8,6 +8,7 @@ import { forget, loadRecent, samePath } from './recent.js';
 import { Screen } from './screen.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 import { T, hasTruecolor, setColors } from './theme.js';
+import { VERSION, newerVersion } from './update.js';
 import { strWidth, truncate } from './width.js';
 
 // The start screen, shown by `acd` without a folder: this folder, running
@@ -87,6 +88,7 @@ export class StartScreen {
     this.q = '';
     this.sel = 0;
     this.note = '';
+    this.update = null; // a newer version, if there is one
     this.ending = null; // the session Del asks about
     this.filter();
   }
@@ -170,7 +172,10 @@ export class StartScreen {
       scr.set(x + i, y + h, '=', T.borderFocus);
     }
     for (let j = 0; j <= h; j++) for (const xx of [x, x + w - 1]) scr.set(xx, y + j, j === 0 || j === h ? '+' : '|', T.borderFocus);
-    scr.text(x + 2, y, '[ ASCIIDE ]', T.titleFocus);
+    const title = `[ ASCIIDE ${VERSION} ]`;
+    scr.text(x + 2, y, title, T.titleFocus);
+    const news = this.update && [`[ ${this.update} is out: run acd update ]`, '[ acd update ]'].find((s) => s.length + title.length + 6 <= w);
+    if (news) scr.text(x + w - 2 - news.length, y, news, T.chord);
     const prompt = `> ${this.q}`;
     scr.text(x + 2, y + 1, truncate(prompt, w - 4), T.text);
     if (!this.q) scr.text(x + 5, y + 1, truncate('type to filter, or a path to open', w - 8), T.dim);
@@ -234,6 +239,13 @@ export async function runStart({ cwd, load, end, stamp, note = '', input = proce
   };
   return new Promise((resolve) => {
     let done = false;
+    newerVersion(cfg)
+      .then((v) => {
+        if (!v || done) return;
+        view.update = v;
+        draw();
+      })
+      .catch(() => {});
     const onData = (d) => parser.feed(d);
     let busy = false;
     const parser = createInputParser((k) => {

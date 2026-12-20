@@ -26,9 +26,10 @@ import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
 import { formatterFor, mapCursor, runFormatter } from './format.js';
+import { VERSION, checkLatest, isNewer, newerVersion } from './update.js';
 import { ENTER_SCREEN, LEAVE_SCREEN, MOUSE_OFF, MOUSE_ON } from './session.js';
 
-export const VERSION = '0.2.0';
+export { VERSION };
 const SLOTS = 9;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -118,10 +119,12 @@ Mouse
   Click to focus a pane, place the cursor or open a file. Double-click
   selects a word, triple-click a line. Drag to select:
   in a terminal the selection stays inside that terminal, is copied when
-  you let go, and stays marked until the next key or click. Wheel scrolls. Shift+drag uses your terminal app's own
-  selection. "mouse": false in the settings turns this off.
+  you let go, and stays marked until the next key or click. Wheel scrolls.
+  Shift+drag uses your terminal app's own selection. "mouse": false in the settings turns this off.
 
 Updates
+  acd update installs the newest release; it asks first. Asciide looks for one
+  once a day, "updateCheck": false in the settings turns that off.
   A session keeps running the version it was started with. When Asciide has
   been updated since, the title bar says OLD VERSION: F1 > "Restart" starts
   the session again with your files, unsaved text and layout. The shells are
@@ -340,6 +343,7 @@ export class App {
     this.renderNow();
     this.explorer.marks.poll(true);
     this.checkCode(true);
+    this.checkUpdate();
     clearTimeout(this.detectTimer);
     this.detectTimer = setTimeout(() => {
       if (this.kbd === 'detecting') {
@@ -412,6 +416,28 @@ export class App {
     this.old = !!this.session?.isOld?.();
     if (this.old && (!was || remind)) this.flash('Asciide was updated, this session still runs the old version   F1 > Restart');
     if (this.old !== was) this.requestRender();
+  }
+
+  // A newer release: said once per version, when somebody opens this session.
+  // newerVersion() itself asks GitHub at most once a day.
+  async checkUpdate() {
+    const v = await newerVersion(this.cfg).catch(() => null);
+    if (!v || this.old || this.exiting || this.toldUpdate === v) return;
+    this.toldUpdate = v;
+    this.flash(`Asciide ${v} is out (this is ${VERSION})   run: acd update`, 12000);
+    this.requestRender();
+  }
+
+  // The same, asked for by the user.
+  async askUpdate() {
+    this.flash('asking GitHub for the latest version ...');
+    try {
+      const { version } = await checkLatest({ force: true });
+      this.flash(version && isNewer(version, VERSION) ? `Asciide ${version} is out (this is ${VERSION})   run: acd update` : `Asciide ${VERSION} is the newest version`);
+    } catch (e) {
+      this.flash(`! could not ask GitHub: ${e.cause?.code || e.message}`);
+    }
+    this.requestRender();
   }
 
   autoRefresh() {
@@ -1147,10 +1173,10 @@ export class App {
     }
   }
 
-  flash(text) {
+  flash(text, ms = 3500) {
     const error = text.startsWith('! ');
-    this.note = { text: error ? text.slice(2) : text, error, until: Date.now() + 3500 };
-    setTimeout(() => this.requestRender(), 3600);
+    this.note = { text: error ? text.slice(2) : text, error, until: Date.now() + ms };
+    setTimeout(() => this.requestRender(), ms + 100);
   }
 
   ask(text, onKey) {
@@ -2005,6 +2031,7 @@ export class App {
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
       { label: 'Asciide: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },
       { label: 'Asciide: Restart (run the newest version, keep files open)', keys: '', run: () => this.askRestart() },
+      { label: `Asciide: Check for updates (this is ${VERSION})`, keys: '', run: () => this.askUpdate() },
       { label: 'Asciide: Quit', keys: `${P}${this.key('quit')}`, run: () => this.askQuit() },
     ];
   }

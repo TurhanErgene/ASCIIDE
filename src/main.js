@@ -15,6 +15,7 @@ const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
   acd attach [N]        go back to session number N (or by name)
   acd kill N            end session number N (closes its shells)
   acd keys              check which of Asciide's keys this terminal lets through
+  acd update            install the newest release (asks first)
   acd --no-server       run in this terminal only; nothing survives it
   acd --help | --version
 
@@ -134,13 +135,21 @@ function needTTY() {
 export async function main(argv) {
   if (argv.includes('--help') || argv.includes('-h')) return void process.stdout.write(USAGE);
   if (argv.includes('--version') || argv.includes('-v')) {
-    const { VERSION } = await import('./app.js');
-    return void process.stdout.write(`acd ${VERSION}\n`);
+    const { VERSION, isNewer, loadCheck } = await import('./update.js');
+    process.stdout.write(`acd ${VERSION}\n`);
+    const { version } = loadCheck();
+    if (process.stdout.isTTY && version && isNewer(version, VERSION)) process.stdout.write(`${version} is out: run acd update\n`);
+    return;
   }
   if (argv[0] === '--server') {
     process.title = `asciide-server ${argv[1]}`;
     const { runServer } = await import('./server.js');
     return runServer(argv[1], argv[2]);
+  }
+  if (argv[0] === 'update') {
+    const { runUpdate } = await import('./update.js');
+    process.exitCode = await runUpdate({ yes: argv.includes('--yes') || argv.includes('-y') });
+    return;
   }
   const { findSession, sessionNames } = await import('./session.js');
   const client = () => import('./client.js');

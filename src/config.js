@@ -22,6 +22,7 @@ export const DEFAULTS = {
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   format: {}, // file extension -> [command, ...args]; false turns formatting off
   formatOnSave: false,
+  updateCheck: true, // ask GitHub once a day whether a newer version is out
   scrollback: 5000,
   theme: 'default', // a name from themes.js
   colors: {}, // single colours changed on top of the theme
@@ -87,6 +88,10 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // gets the text on stdin and prints the result; {file} is the file's path.
   // "format": { "py": ["black", "-q", "--stdin-filename", "{file}", "-"] },
   // "formatOnSave": true,
+
+  // Once a day Asciide asks GitHub whether a newer version is out, and says
+  // so if there is one. It sends nothing about you. false = never ask.
+  // "updateCheck": false,
 
   // Lines each terminal keeps for Shift+PgUp.
   "scrollback": 5000,
@@ -203,7 +208,7 @@ export function normalize(raw) {
   num('sidebarWidth', 12, 120, true);
   num('scrollback', 0, 200000);
   if (cfg.tabSize) cfg.tabSize = Math.round(cfg.tabSize);
-  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave']) {
+  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave', 'updateCheck']) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);

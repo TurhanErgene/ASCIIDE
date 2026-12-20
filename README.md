@@ -43,6 +43,7 @@ acd ls            # list running sessions and their numbers
 acd attach 2      # go back to session number 2
 acd kill 2        # end it, with its shells
 acd keys          # check which keys your terminal lets through
+acd update        # install the newest release
 ```
 
 On a server, install it there and run `ssh -t you@server acd ~/project`.
@@ -111,6 +112,22 @@ check with `acd keys`. `Ctrl+T` also starts the terminal keys; in a shell, any
 key that is not a terminal command is passed on together with it.
 
 ## Updating
+
+```sh
+acd --version     # the version you have
+acd update        # shows what is new, asks, and installs it
+```
+
+When a newer release is out, the start screen and a session you open say so.
+`acd update` works for a clone as above and for `npm install -g`. It stops if you
+changed Asciide's own files.
+
+To know about releases, Asciide asks GitHub for the latest one at most once a day.
+The request says nothing about you or your files, but GitHub sees your IP address,
+as with any download. `"updateCheck": false` in the settings turns it off.
+
+Got Asciide before 0.3.0? That version has no `acd update`: run `git pull` and
+`npm install` in its folder once.
 
 A session keeps running the version it was started with. After an update its
 title bar says `OLD VERSION`: press `F1` and choose *Restart* to start it again

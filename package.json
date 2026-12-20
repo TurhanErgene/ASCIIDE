@@ -31,7 +31,7 @@
   ],
   "scripts": {
     "start": "node bin/asciide.js",
-    "test": "node --test test/input.test.js test/editor.test.js test/features.test.js test/theme.test.js test/start.test.js test/format.test.js test/app.test.js",
+    "test": "node --test test/input.test.js test/editor.test.js test/features.test.js test/theme.test.js test/start.test.js test/format.test.js test/update.test.js test/app.test.js",
     "e2e": "node test/drive.mjs tour && node test/drive.mjs keys && node test/drive.mjs persist && node test/drive.mjs restart && node test/drive.mjs start"
   },
   "engines": {

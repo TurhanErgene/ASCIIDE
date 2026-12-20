@@ -8,12 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
 
+// The program's files; package.json too, for the version and its packages.
+const files = (dir) => [...fs.readdirSync(dir).filter((n) => n.endsWith('.js')).sort().map((n) => path.join(dir, n)), path.join(dir, '..', 'package.json')].filter((f) => fs.existsSync(f));
+
 // A short hash of the program's files, or null when they cannot be read
 // (say, halfway through an update).
 export function codeStamp(dir = SRC) {
   try {
     const h = crypto.createHash('sha1');
-    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.js')).sort()) h.update(f).update('\0').update(fs.readFileSync(path.join(dir, f)));
+    for (const f of files(dir)) h.update(path.basename(f)).update('\0').update(fs.readFileSync(f));
     return h.digest('hex').slice(0, 12);
   } catch {
     return null;
@@ -25,9 +28,9 @@ export function codeStamp(dir = SRC) {
 export function watchCode(dir = SRC) {
   const look = () => {
     try {
-      return fs.readdirSync(dir).filter((n) => n.endsWith('.js')).sort().map((n) => {
-        const st = fs.statSync(path.join(dir, n));
-        return `${n}:${st.mtimeMs}:${st.size}`;
+      return files(dir).map((f) => {
+        const st = fs.statSync(f);
+        return `${f}:${st.mtimeMs}:${st.size}`;
       }).join('|');
     } catch {
       return null;
