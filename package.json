@@ -1,6 +1,6 @@
 {
   "name": "asciide",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A VS Code-like IDE drawn in ASCII that runs in any terminal, locally or over SSH",
   "keywords": [
     "terminal",
@@ -22,8 +22,7 @@
   "type": "module",
   "bin": {
     "asciide": "bin/asciide.js",
-    "acd": "bin/asciide.js",
-    "ase": "bin/asciide.js"
+    "acd": "bin/asciide.js"
   },
   "files": [
     "bin",

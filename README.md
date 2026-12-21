@@ -27,11 +27,20 @@ Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has u
 Needs [Node.js](https://nodejs.org) 20 or newer. The git features need `git`.
 
 ```sh
+npm install -g asciide
+```
+
+Or from the source:
+
+```sh
 git clone https://github.com/TurhanErgene/ASCIIDE
 cd ASCIIDE
 npm install
 npm link        # puts the `acd` command on your PATH
 ```
+
+On Ubuntu, `apt install nodejs` gives a Node that is too old: get 20 or newer
+from [nodejs.org](https://nodejs.org) or NodeSource.
 
 No compiler is needed: the terminal library ships prebuilt binaries.
 
