@@ -82,6 +82,51 @@ export const fileOf = (uri) => {
 // Character offset in UTF-16 units, which is what LSP counts.
 const utf16 = (s) => s.length;
 
+// A definition answer is a Location, a list of them, or LocationLinks.
+export function locationOf(r) {
+  const l = [].concat(r || [])[0];
+  if (!l) return null;
+  const file = fileOf(l.targetUri || l.uri);
+  const range = l.targetSelectionRange || l.targetRange || l.range;
+  if (!file || !range) return null;
+  return { file, line: range.start.line, col: range.start.character };
+}
+
+// Hover contents come as a string, { kind, value }, { language, value } or a
+// list of those. Markdown is kept readable: code fences and rules are dropped.
+export function hoverText(c) {
+  if (!c) return '';
+  if (Array.isArray(c)) return c.map(hoverText).filter(Boolean).join('\n\n');
+  const s = typeof c === 'string' ? c : String(c.value ?? '');
+  return s
+    .replace(/\r/g, '')
+    .split('\n')
+    .filter((l) => !/^\s*(```|---+\s*$)/.test(l))
+    .map((l) => l.replace(/\\([\\`*_{}\[\]()#+\-.!<>])/g, '$1'))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// Without a language server: the first line that looks like it defines
+// "word", in the given documents in order. Returns { doc, line, col }.
+export function findDefinition(word, docs) {
+  const w = word.replace(/[$]/g, '\\$&');
+  const res = [
+    new RegExp(`\\b(def|function\\*?|class|interface|type|enum|struct|fn|func|sub|proc|module|macro|let|const|var|local)\\s+(${w})\\b`),
+    new RegExp(`^\\s*(?:export\\s+)?(?:async\\s+)?(?:static\\s+)?(${w})\\s*(?:=(?!=)|\\([^)]*\\)\\s*\\{)`),
+  ];
+  for (const re of res)
+    for (const doc of docs)
+      for (let i = 0; i < doc.lines.length; i++) {
+        const m = re.exec(doc.lines[i]);
+        if (!m) continue;
+        const col = m.index + m[0].lastIndexOf(word);
+        return { doc, file: doc.file, line: i, col };
+      }
+  return null;
+}
+
 export class LspClient {
   constructor({ cmd, args = [], root, onDiagnostics = () => {}, onExit = () => {} }) {
     this.root = root;
@@ -108,6 +153,8 @@ export class LspClient {
           synchronization: { didSave: true },
           completion: { completionItem: { snippetSupport: false, documentationFormat: ['plaintext'] } },
           publishDiagnostics: {},
+          definition: {},
+          hover: { contentFormat: ['plaintext', 'markdown'] },
         },
         workspace: { workspaceFolders: true, configuration: true },
       },
@@ -199,6 +246,24 @@ export class LspClient {
 
   saved(doc) {
     if (doc.file && this.docs.has(uriOf(doc.file))) this.notify('textDocument/didSave', { textDocument: { uri: uriOf(doc.file) } });
+  }
+
+  // Where the symbol under the cursor is defined: { file, line, col } or null.
+  async definition(doc, line, cx) {
+    const r = await this.request('textDocument/definition', {
+      textDocument: { uri: uriOf(doc.file) },
+      position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
+    });
+    return locationOf(r);
+  }
+
+  // What the server says about the symbol under the cursor, as plain text.
+  async hover(doc, line, cx) {
+    const r = await this.request('textDocument/hover', {
+      textDocument: { uri: uriOf(doc.file) },
+      position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
+    });
+    return hoverText(r?.contents);
   }
 
   async completion(doc, line, cx) {

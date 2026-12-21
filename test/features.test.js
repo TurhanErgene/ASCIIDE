@@ -236,3 +236,30 @@ test('Verilog highlighting: keywords, sized numbers, directives, system tasks', 
   assert.equal(at('"x"'), THEME.hlString);
   assert.equal(at('// done'), THEME.hlComment);
 });
+
+import { findDefinition, hoverText, locationOf } from '../src/lsp.js';
+import { pathToFileURL } from 'node:url';
+
+test('hover text: markdown fences and rules go, escapes are undone, lists are joined', () => {
+  assert.equal(hoverText({ kind: 'markdown', value: '```python\ndef hi(name) -> None\n```\n---\nSays hi\\_there' }), 'def hi(name) -> None\nSays hi_there');
+  assert.equal(hoverText(['plain', { language: 'js', value: 'let x' }]), 'plain\n\nlet x');
+  assert.equal(hoverText(null), '');
+});
+
+test('definition answers: a Location, a list, or a LocationLink', () => {
+  const uri = pathToFileURL(path.resolve('a.py')).href;
+  const range = { start: { line: 3, character: 4 }, end: { line: 3, character: 9 } };
+  assert.equal(locationOf({ uri, range }).line, 3);
+  assert.equal(locationOf([{ uri, range }]).col, 4);
+  assert.equal(locationOf([{ targetUri: uri, targetRange: range, targetSelectionRange: { start: { line: 3, character: 8 } } }]).col, 8);
+  assert.equal(locationOf([]), null);
+});
+
+test('without a language server, definitions are found by their look', () => {
+  const docs = [{ lines: ['x = hi(1)', 'def hi(name):'] }, { lines: ['const add = (a, b) => a + b', '  run() {', 'local function sum(t)'] }];
+  assert.deepEqual([findDefinition('hi', docs).line, findDefinition('hi', docs).col], [1, 4]);
+  assert.equal(findDefinition('add', docs).col, 6);
+  assert.equal(findDefinition('run', docs).line, 1);
+  assert.equal(findDefinition('sum', docs).col, 15);
+  assert.equal(findDefinition('nothing', docs), null);
+});

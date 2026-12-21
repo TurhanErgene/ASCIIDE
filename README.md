@@ -11,6 +11,8 @@ any server you can SSH into, with VS Code-like keys.
   line-editing keys
 - **Completion and errors** from language servers (Python, JS/TS, C/C++,
   Verilog), and word completion without one
+- **Go to definition** with `F12` (`Shift+F12` back) and information about a
+  word with `Ctrl+K Ctrl+I`
 - **Git:** changed files marked in the tree; diff, stage and commit in the sidebar
 - **Search** in every file, and open any file by typing part of its name
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
@@ -160,6 +162,14 @@ and errors appear too:
 | C, C++ | clangd |
 | Verilog, SystemVerilog | verible-verilog-ls or svls |
 
+
+## Definitions
+
+`F12` goes to where the word under the cursor is defined, `Shift+F12` comes
+back. With a language server it searches the whole project; without one, the
+open files (`def name`, `function name`, `class name`, `name = ...`).
+`Ctrl+K Ctrl+I` shows what the language server knows about the word, such as
+its type and documentation; any key closes it.
 ## Formatting
 
 `Shift+Alt+F` formats the file, with the tool its language usually has and your

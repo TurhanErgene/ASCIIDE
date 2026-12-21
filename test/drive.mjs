@@ -48,7 +48,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -511,6 +511,42 @@ const scenarios = {
     await send('y', 1500);
     expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
     expect('the cursor gets its own colour back', () => cursorColor === null);
+  },
+
+  // F12 / Shift+F12 / Ctrl+K I with pyright (when installed), then F12 in a
+  // file no server knows, which falls back to the open files.
+  async definition() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-def-'));
+    fs.writeFileSync(path.join(dir, 'a.py'), 'from b import greet\n\ngreet("you")\n');
+    fs.writeFileSync(path.join(dir, 'b.py'), 'import os\n\n\ndef greet(name):\n    """Say hi to someone."""\n    print("hi", name)\n');
+    fs.writeFileSync(path.join(dir, 'c.lua'), 'print(add(1, 2))\n\nlocal function add(a, b)\n  return a + b\nend\n');
+    const f12 = '\x1b[24~', shiftF12 = '\x1b[24;2~';
+    launch(['--no-server', path.join(dir, 'a.py')], dir);
+    await sleep(4000);
+    await send(keys.down + keys.down, 300);
+    await send(f12, 8000);
+    snap('after F12 on greet');
+    const server = !/no definition|open files/.test(screen().join('\n'));
+    expect('F12 opens b.py at the definition', (t) => t.includes('b.py') && /def greet\(name\)/.test(t));
+    await send(shiftF12, 1000);
+    expect('Shift+F12 comes back to a.py', (t) => /\[\d:a\.py/.test(t) || t.includes('a.py ['));
+    await send('\x0b', 200);
+    await send('i', 4000);
+    snap('after Ctrl+K I');
+    if (server) expect('Ctrl+K I shows the docstring', (t) => t.includes('Say hi to someone'));
+    await send(keys.esc, 300);
+    await send('\x10', 600); // Ctrl+P: open c.lua
+    await type('c.lua', 400);
+    await send(keys.enter, 1500);
+    await send(keys.right + keys.right + keys.right + keys.right + keys.right + keys.right + keys.right, 200);
+    await send(f12, 1500);
+    snap('F12 without a language server');
+    const row = screen().findIndex((l) => l.includes('local function add'));
+    const at = term.buffer.active;
+    expect('falls back to the open files', () => at.cursorY === row && screen()[row].indexOf('add(a') === at.cursorX);
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true });
   },
 
   async look() {

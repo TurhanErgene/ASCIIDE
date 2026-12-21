@@ -42,6 +42,9 @@ export const COMMANDS = {
   'editor.selectDown': { label: 'Select 5 lines down', when: 'editor' },
   'editor.format': { label: 'Format the file', when: 'any' },
   'editor.complete': { label: 'Show completions', when: 'editor' },
+  'editor.definition': { label: 'Go to definition', when: 'editor' },
+  'editor.back': { label: 'Go back to where you jumped from', when: 'editor' },
+  'editor.hover': { label: 'Show information about the word under the cursor', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
 
@@ -78,6 +81,10 @@ export const DEFAULT_BINDINGS = {
   'ctrl+shift+l': ['editor.selectAllMatches'],
   'ctrl+f2': ['editor.selectAllMatches'], // the same, where Ctrl+Shift+L is sent as Ctrl+L
   'alt+/': ['editor.complete'],
+  f12: ['editor.definition'],
+  'shift+f12': ['editor.back'],
+  'ctrl+k ctrl+i': ['editor.hover'],
+  'ctrl+k i': ['editor.hover'],
   'ctrl+space': ['editor.complete'],
 };
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];

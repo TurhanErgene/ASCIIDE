@@ -21,7 +21,7 @@ import { GitMarks, GitView, git, gitAsync } from './git.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
-import { DEFAULT_SERVERS, LspClient, fileOf, findExecutable, kindName, languageId } from './lsp.js';
+import { DEFAULT_SERVERS, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
@@ -137,6 +137,12 @@ Completion
   installed (Python: pyright or pylsp). Up/Down pick, Tab or Enter accept,
   Esc closes, Alt+/ asks for it. Errors from the server show as E / W in the
   gutter, and the message in the status bar when the cursor is on that line.
+
+Definitions
+  F12 goes to where the word under the cursor is defined, Shift+F12 back.
+  With a language server it finds them in every file; without one, in the
+  open files ("def name", "function name", "class name", "name = ...").
+  Ctrl+K Ctrl+I shows what the language server knows about the word.
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -274,6 +280,8 @@ export class App {
     this.searchOpen = false;
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
+    this.hover = null; // { doc, cy, cx, lines } shown under the cursor
+    this.jumps = []; // where F12 jumped from: { file, cy, cx }
     this.lsps = new Map(); // language id -> LspClient, or null when none runs
     this.lspTimer = null;
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
@@ -620,6 +628,9 @@ export class App {
         if (this.focus !== 'editor' || !d) return this.flash('Shift+Alt+F formats a file: go to the editor first   (Alt+F searches)');
         return this.format(d);
       case 'editor.complete': return this.complete(d, true);
+      case 'editor.definition': return this.gotoDefinition(d);
+      case 'editor.back': return this.jumpBack();
+      case 'editor.hover': return this.showHover(d);
     }
   }
 
@@ -784,6 +795,10 @@ export class App {
       if (!this.lastSearch) return this.findBar();
       if (!d.find(this.lastSearch, k.shift ? -1 : 1)) this.flash(`! no match for "${this.lastSearch}"`);
       return;
+    }
+    if (this.hover) {
+      this.hover = null;
+      if (k.name === 'escape' && !k.ctrl && !k.alt && !k.shift) return;
     }
     if (this.comp && this.compKey(k, d)) return;
     const msg = d.handleKey(k, this.editorPageH());
@@ -1121,6 +1136,101 @@ export class App {
       this.requestRender();
     });
     return true;
+  }
+
+  // ---------------------------------------------------------------- definitions
+
+  // The word under (or just before) the cursor, or ''.
+  wordAt(d) {
+    const line = d.lines[d.cy] || '';
+    let a = d.cx;
+    let b = d.cx;
+    const w = (ch) => ch && /[\p{L}\p{N}_$]/u.test(ch);
+    if (!w(line[a]) && w(line[a - 1])) a = b = a - 1;
+    while (w(line[a - 1])) a--;
+    while (w(line[b])) b++;
+    return line.slice(a, b);
+  }
+
+  // F12: ask the language server; without one, look for "def name",
+  // "function name", "class name", "name = ..." in the open files.
+  gotoDefinition(d) {
+    const word = this.wordAt(d);
+    if (!word) return this.flash('! no word under the cursor');
+    const from = { file: d.file, cy: d.cy, cx: d.cx };
+    const s = this.lspFor(d);
+    const byText = () => {
+      const hit = findDefinition(word, [d, ...this.wins.filter((w) => w && w !== d)]);
+      if (!hit) return this.flash(`! no definition of ${word} found${s ? '' : ' in the open files (a language server finds more)'}`);
+      this.jumpTo(hit, from);
+    };
+    if (!s) return byText();
+    this.flash(`looking for ${word} ...`);
+    s.definition(d, d.cy, d.cx).then((loc) => {
+      if (!loc) return byText();
+      this.jumpTo(loc, from);
+      this.flash('');
+    }, byText).finally(() => this.requestRender());
+  }
+
+  // Open a file at line/col (0-based), remembering where we came from.
+  jumpTo(loc, from) {
+    if (from) {
+      this.jumps.push(from);
+      if (this.jumps.length > 50) this.jumps.shift();
+    }
+    if (loc.doc) this.selectWindow(this.wins.indexOf(loc.doc));
+    else this.openFile(loc.file);
+    const d = this.curDoc();
+    if (!d || (loc.doc ? d !== loc.doc : d.file !== loc.file)) return;
+    const y = Math.max(0, Math.min(loc.line, d.lines.length - 1));
+    d.anchor = null;
+    d.extra = [];
+    d.cy = y;
+    d.setX(Math.min(loc.col, d.lines[y].length));
+    d.centerNext = true;
+    this.focus = 'editor';
+    this.requestRender();
+  }
+
+  jumpBack() {
+    const j = this.jumps.pop();
+    if (!j) return this.flash('nothing to go back to (F12 jumps, Shift+F12 comes back)');
+    this.jumpTo({ file: j.file, line: j.cy, col: j.cx });
+  }
+
+  // Ctrl+K Ctrl+I: the language server's information about the word.
+  showHover(d) {
+    const s = this.lspFor(d);
+    if (!s) return this.flash('! needs a language server for this language (see F1 > Help)');
+    const at = { cy: d.cy, cx: d.cx };
+    s.hover(d, d.cy, d.cx).then((text) => {
+      if (this.curDoc() !== d || d.cy !== at.cy || d.cx !== at.cx) return;
+      if (!text) return this.flash('nothing known about this');
+      this.hover = { doc: d, ...at, text };
+    }, (e) => this.flash(`! ${e.message}`)).finally(() => this.requestRender());
+  }
+
+  drawHover(c, area) {
+    const maxW = Math.min(area.w, 72);
+    const lines = [];
+    for (const raw of this.hover.text.split('\n')) {
+      let l = raw.replace(/\t/g, '  ');
+      do {
+        lines.push(l.slice(0, maxW - 2));
+        l = l.slice(maxW - 2);
+      } while (l);
+    }
+    const n = Math.min(lines.length, 12, area.h - 1);
+    const w = Math.min(maxW, Math.max(...lines.slice(0, n).map((l) => l.length)) + 2);
+    const x = Math.max(area.x, Math.min(c.x, area.x + area.w - w));
+    const below = c.y + 1 + n <= area.y + area.h;
+    const y0 = below ? c.y + 1 : Math.max(area.y, c.y - n);
+    for (let i = 0; i < n; i++) {
+      this.scr.fill(x, y0 + i, w, 1, ' ', T.overlay);
+      this.scr.text(x + 1, y0 + i, lines[i], i === n - 1 && lines.length > n ? T.overlayDim : T.overlay);
+    }
+    if (lines.length > n) this.scr.text(x + w - 4, y0 + n - 1, '...', T.overlayDim);
   }
 
   // Keys while the list is open; true when used.
@@ -2168,6 +2278,8 @@ export class App {
   }
 
   fixFocus() {
+    const hv = this.hover;
+    if (hv && (this.focus !== 'editor' || this.curDoc() !== hv.doc || hv.doc.cy !== hv.cy || hv.doc.cx !== hv.cx)) this.hover = null;
     const c = this.comp;
     if (c && (this.focus !== 'editor' || this.curDoc() !== c.doc || c.doc.cy !== c.line || c.doc.cx < c.start)) this.comp = null;
     const es = this.panes.editor;
@@ -2232,6 +2344,7 @@ export class App {
     if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
     if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
     if (this.comp && cursor && this.focus === 'editor') this.comp.render(scr, cursor, { x: 0, y: 1, w: W, h: H - 2 });
+    else if (this.hover && cursor && this.focus === 'editor') this.drawHover(cursor, { x: 0, y: 1, w: W, h: H - 2 });
     const statusCursor = this.drawStatus(W, H);
     if (this.searchOpen) cursor = this.search.render(scr);
     else if (this.palette) cursor = this.palette.render(scr);
