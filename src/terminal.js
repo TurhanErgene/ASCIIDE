@@ -82,10 +82,12 @@ function cellStyle(c) {
 }
 
 export class TermSession {
-  // With `run` ({ name, cmd, dir }) it holds that command instead of a shell.
-  constructor({ cols, rows, cwd, onUpdate, onExit, run = null }) {
-    const sh = run ? shellCommand(run.cmd) : defaultShell();
+  // With `run` ({ name, cmd, dir }) it holds that command instead of a shell,
+  // and stays when it ends; with `tool` ({ id, name, cmd }) a program to work in.
+  constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null }) {
+    const sh = run || tool ? shellCommand((run || tool).cmd) : defaultShell();
     this.run = run;
+    this.tool = tool;
     this.onUpdate = onUpdate;
     this.shellName = path.basename(sh.file).replace(/\.exe$/i, '');
     this.title = '';
@@ -115,7 +117,18 @@ export class TermSession {
 
   get label() {
     if (this.run) return `${truncate(this.run.name, 24)}${this.exited ? (this.run.code === 0 ? ' ok' : ' !') : ''}`;
-    return this.shellName;
+    return this.tool?.name || this.shellName;
+  }
+
+  // Does the program take pasted text as one piece?
+  get bracketed() {
+    return this.term.modes.bracketedPasteMode;
+  }
+
+  // What is on its screen now, scrolled back or not.
+  screenLines() {
+    const top = this.term.buffer.active.baseY;
+    return Array.from({ length: this.rows }, (_, y) => this.lineText(top + y));
   }
 
   // Add a line of our own below the output, then call `then`.
@@ -175,7 +188,7 @@ export class TermSession {
 
   paste(text) {
     const body = text.replace(/\r?\n/g, '\r');
-    this.send(this.term.modes.bracketedPasteMode ? `\x1b[200~${body}\x1b[201~` : body);
+    this.send(this.bracketed ? `\x1b[200~${body}\x1b[201~` : body);
   }
 
   scrollLines(n) {

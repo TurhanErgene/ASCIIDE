@@ -49,7 +49,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -652,6 +652,48 @@ const scenarios = {
     await until('F5 runs it again in the same terminal', (t) => /app\.js\]/.test(t) && !t.includes('3:') && !t.includes('app.js !'));
     await send('\x1b[15;2~', 3000);
     await until('Shift+F5 stops it', (t) => t.includes('stopped after'));
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
+  // Handing lines to Claude Code: a stand-in that asks a question first, then
+  // shows an input box like the real one.
+  async claude() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-claude '));
+    const fake = path.join(dir, 'fake.mjs');
+    fs.writeFileSync(path.join(dir, 'a b.txt'), 'one\ntwo\nthree\n');
+    fs.writeFileSync(fake, `import fs from 'node:fs';
+const rule = '\u2500'.repeat(40);
+let asked = false, got = '';
+const box = () => process.stdout.write('\\x1b[2J\\x1b[H' + rule + '\\r\\n\\u276f ' + got + '\\r\\n' + rule + '\\r\\n');
+process.stdin.setRawMode(true);
+process.stdout.write('\\x1b[?2004h' + rule + '\\r\\n trust this folder?\\r\\n\\r\\n \\u276f 1. Yes\\r\\n');
+process.stdin.on('data', (d) => {
+  d = String(d);
+  if (!asked) { asked = d === '\\r'; if (asked) box(); else process.stdout.write('EARLY'); return; }
+  if (d === '\\r') { fs.writeFileSync('a b.txt', 'one\\nCHANGED\\nthree\\n'); got = 'done'; }
+  else got += d.replace(/\\x1b\\[20[01]~/g, '');
+  box();
+});
+`);
+    fs.writeFileSync(process.env.ASCIIDE_CONFIG, JSON.stringify({ claude: [process.execPath, fake] }));
+    launch(['--no-server', path.join(dir, 'a b.txt')], dir);
+    await until('started', (t) => /1:a b\.txt/.test(t));
+    await send(keys.down, 200);
+    await send('\x1b[1;2B', 200); // Shift+Down
+    await send('\x0b', 200);
+    await send('a', 300);
+    await until('opens in its own terminal', (t) => /\[\d:claude\]/.test(t) && t.includes('trust this folder?'));
+    await until('waits while it asks something', (t) => t.includes('answer Claude Code first'));
+    expect('and typed nothing into the question', (t) => !t.includes('EARLY'));
+    await send(keys.enter, 500);
+    await until('then the lines are in the prompt', (t) => t.includes('\u276f @"a b.txt#L2"'));
+    await type('why?', 300);
+    snap('a question');
+    await until('what is typed goes on after them', (t) => t.includes('@"a b.txt#L2" why?'));
+    await send(keys.enter, 500);
+    await until('the window shows what it changed on disk', (t) => t.includes('2 | CHANGED'));
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

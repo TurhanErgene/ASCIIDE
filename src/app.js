@@ -22,6 +22,7 @@ import * as gitops from './gitops.js';
 import * as runner from './runner.js';
 import * as refs from './refs.js';
 import * as history from './history.js';
+import * as claude from './claude.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
@@ -163,6 +164,13 @@ Run and build
   F4 / Shift+F4  go to the next / previous place in your files that the output
                  names, such as an error; after a search, in the results
   In a shell F5 goes to the shell.
+
+Claude Code
+  Ctrl+K A       (outside a shell) opens your own Claude Code in a terminal and
+                 puts the selected lines, or the file, into its prompt. Write
+                 the question and press Enter; nothing is sent before that.
+                 It asks before it changes a file, and open windows show the
+                 change. Unsaved files are saved first. It must be installed.
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -493,12 +501,24 @@ export class App {
 
   autoRefresh() {
     if (this.attached) this.checkCode();
+    if (this.attached) this.followDisk();
     if (!this.attached || !this.sidebar || this.sideView === 'git' || this.textIn) return;
     this.explorer.marks.poll();
     if (this.explorer.refresh()) {
       forgetFiles();
       this.requestRender();
     }
+  }
+
+  // Show in the windows what another program (a formatter in a shell, Claude
+  // Code) wrote to their files. Ctrl+Z brings the old text back.
+  followDisk() {
+    if (this.git.busy) return; // git's own jobs do this when they are done
+    const docs = this.wins.filter((d) => d?.file && d.movedOn());
+    if (!docs.length) return;
+    const kept = gitops.reload(this, docs);
+    if (kept) this.flash(`! ${kept} changed on disk too; your unsaved text was kept, saving replaces the other`, 8000);
+    this.requestRender();
   }
 
   exit(code = 0) {
@@ -677,6 +697,7 @@ export class App {
       case 'git.blame': return void history.toggleBlame(this, d);
       case 'git.lineCommit': return void history.lineCommit(this, d);
       case 'git.fileHistory': return void history.fileLog(this, d.file);
+      case 'claude.ask': return claude.ask(this, d);
       case 'editor.hover': return this.showHover(d);
     }
   }
@@ -1317,7 +1338,7 @@ export class App {
     const member = trig === '.' && this.lspFor?.(d);
     if (!manual && !member && prefix.length < 2) return void (this.comp = null);
     const c = new Completion(d, d.cy, start, prefix);
-    const words = wordsOf(this.wins.filter(Boolean));
+    const words = wordsOf(this.wins.filter((w) => w && (w === d || !w.readOnly))); // not the help or a diff
     for (const w of keywordsFor(d.lang)) if (!words.has(w)) words.set(w, 1);
     const local = prefix ? rank(prefix, words).slice(0, 200) : [];
     c.setItems(local);
@@ -1364,7 +1385,7 @@ export class App {
     this.setFocus('terminal');
   }
 
-  newTerminal(slot = this.terms.findIndex((t) => !t), run = null) {
+  newTerminal(slot = this.terms.findIndex((t) => !t), run = null, tool = null) {
     if (slot < 0) return this.flash('! all 9 terminal slots are in use');
     this.panel = true;
     const { cols, rows } = this.termSize();
@@ -1374,11 +1395,12 @@ export class App {
         rows,
         cwd: this.cwd,
         run,
+        tool,
         onUpdate: () => this.requestRender(),
         onExit: (s, code) => this.onTermExit(s, code),
       });
     } catch (e) {
-      return this.flash(`! could not start ${run ? run.name : 'a shell'}: ${e.message}`);
+      return this.flash(`! could not start ${(run || tool)?.name || 'a shell'}: ${e.message}`);
     }
     this.termIdx = slot;
     this.setFocus('terminal');
@@ -2308,6 +2330,8 @@ export class App {
       { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
       { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
       { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },
+      { label: 'Claude Code: Ask about the selected lines, or the file', keys: 'Ctrl+K A', run: () => claude.ask(this, this.curDoc()) },
+      { label: 'Claude Code: Open', keys: '', run: () => claude.open(this) },
       { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },

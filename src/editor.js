@@ -18,6 +18,7 @@ const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
 const before = (a, b) => a.cy < b.cy || (a.cy === b.cy && a.cx < b.cx);
 const MOVES = new Set(['up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown']);
 
+const stampOf = (st) => `${st.mtimeMs}:${st.size}`;
 const outdentRe = () => new RegExp(`^(\\t| {1,${editorPrefs.tabSize}})`);
 
 function cpWidth(cp, v) {
@@ -65,6 +66,7 @@ export class Doc {
     this.lines = text.split(/\r?\n/);
     this.readOnly = readOnly;
     this.dirty = false;
+    this.stamp = ''; // the file on disk as we last saw it
     const tabbed = this.lines.some((l) => l.startsWith('\t'));
     const spaced = this.lines.some((l) => /^ {2,}\S/.test(l));
     this.useTabs = tabbed || (!spaced && !editorPrefs.insertSpaces);
@@ -106,10 +108,29 @@ export class Doc {
 
   static load(file) {
     const st = fs.statSync(file);
+    const d = Doc.read(file, st);
+    d.stamp = stampOf(st);
+    return d;
+  }
+
+  static read(file, st) {
     if (st.size > MAX_BYTES) return new Doc({ file, text: `[${path.basename(file)} is too large to open here: ${st.size} bytes]`, readOnly: true });
     const buf = fs.readFileSync(file);
     if (buf.subarray(0, 8000).includes(0)) return new Doc({ file, text: `[binary file, ${st.size} bytes]`, readOnly: true });
     return new Doc({ file, text: buf.toString('utf8') });
+  }
+
+  // Has another program written the file since we looked? Says so once.
+  movedOn() {
+    let now;
+    try {
+      now = stampOf(fs.statSync(this.file));
+    } catch {
+      return false; // gone, or being replaced right now
+    }
+    const was = this.stamp;
+    this.stamp = now;
+    return !!was && was !== now;
   }
 
   setFile(file) {
@@ -123,6 +144,7 @@ export class Doc {
     if (this.readOnly) throw new Error('this window is read-only');
     if (!this.file) throw new Error('this window has no file');
     fs.writeFileSync(this.file, this.lines.join(this.eol));
+    this.stamp = stampOf(fs.statSync(this.file));
     this.dirty = false;
     this.lastKind = '';
     return this.onSave?.() || null; // a message for the status bar, if any

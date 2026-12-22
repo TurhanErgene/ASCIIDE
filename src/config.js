@@ -23,6 +23,7 @@ export const DEFAULTS = {
   format: {}, // file extension -> [command, ...args]; false turns formatting off
   formatOnSave: false,
   run: {}, // file extension -> command line for F5; {file} is the file
+  claude: null, // [command, ...args] of Claude Code; null finds it, false = off
   pwnls: null, // [command, ...args] of the secret scanner; null finds it, false = off
   updateCheck: true, // ask GitHub once a day whether a newer version is out
   scrollback: 5000,
@@ -98,6 +99,10 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // in the tree, and a commit with one asks first. false turns that off, a
   // list says how to run it.
   // "pwnls": ["python", "/path/to/pwnls.py"],
+
+  // Ctrl+K A opens your own Claude Code in a terminal and puts the selected
+  // lines into its prompt. A list says how to start it, false turns it off.
+  // "claude": ["claude", "--model", "opus"],
 
   // Once a day Asciide asks GitHub whether a newer version is out, and says
   // so if there is one. It sends nothing about you. false = never ask.
@@ -248,9 +253,10 @@ export function normalize(raw) {
     if (ok) cfg.run = raw.run;
     else warn.push('"run" must be like { "py": "python3 {file}" }');
   }
-  if (raw.pwnls != null) {
-    if (raw.pwnls === false || (Array.isArray(raw.pwnls) && raw.pwnls.length && raw.pwnls.every((s) => typeof s === 'string'))) cfg.pwnls = raw.pwnls;
-    else warn.push('"pwnls" must be false, or like ["python", "/path/to/pwnls.py"]');
+  for (const [k, like] of [['pwnls', '["python", "/path/to/pwnls.py"]'], ['claude', '["/path/to/claude"]']]) {
+    if (raw[k] == null) continue;
+    if (raw[k] === false || (Array.isArray(raw[k]) && raw[k].length && raw[k].every((s) => typeof s === 'string'))) cfg[k] = raw[k];
+    else warn.push(`"${k}" must be false, or like ${like}`);
   }
   if (raw.exclude !== undefined) {
     if (Array.isArray(raw.exclude) && raw.exclude.every((s) => typeof s === 'string')) cfg.exclude = raw.exclude;

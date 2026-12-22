@@ -4,7 +4,7 @@
 search, in one terminal window. It works the same on your own machine and on
 any server you can SSH into, with VS Code-like keys.
 
-![Asciide: file tree with git marks, a Python file with completions, and a shell](docs/editor.png)
+![A short tour: run a program, jump to its error, fix it, rename a function in two files, look at the diff](docs/tour.gif)
 
 - **Up to 9 shells** in a panel under the editor, side by side if you like
 - **An editor** with syntax colours, undo, find, split view and VS Code's
@@ -20,6 +20,8 @@ any server you can SSH into, with VS Code-like keys.
 - **Git:** changed files marked in the tree; diff, stage, commit, push,
   pull, branches and stashes in the sidebar; history, and who changed a line
 - **Search** in every file, and open any file by typing part of its name
+- **Claude Code beside your code:** `Ctrl+K` then `A` puts the selected lines into
+  the prompt of your own Claude Code
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
 - **Finds secrets:** with [pwnls](https://github.com/TurhanErgene/pwnls), it marks
@@ -28,6 +30,8 @@ any server you can SSH into, with VS Code-like keys.
 - **Everything from the keyboard.** The mouse works too
 
 Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has used it there yet.
+
+![Asciide: file tree with git marks, a Python file with completions, and a shell](docs/editor.png)
 
 ## Install
 
@@ -227,6 +231,23 @@ first and changes nothing until you press `Enter` on the top line. Files with
 unsaved text stay unsaved. *Undo the last rename* in the `F1` menu takes it back
 in all files at once. Without a language server it changes only the open file.
 
+
+## Claude Code
+
+If you use [Claude Code](https://code.claude.com/docs/en/setup), select some
+lines and press `Ctrl+K` then `A`. Asciide opens it in a terminal of its own and
+puts the place (`@src/app.js#L3-9`) into its prompt; without a selection, the
+whole file. Write your question and press `Enter`. Nothing is sent before that.
+
+Claude Code asks before it changes a file. Open windows show the change within
+two seconds, `Ctrl+Z` takes it back, and `Alt+G` shows the diff. Unsaved files
+are saved first, as Claude Code reads them from disk. If
+[pwnls](#secrets) found a secret in the file, Asciide asks before handing it over.
+
+Asciide starts the program you installed, unchanged and with your own login, and
+has no part in what it sends. It is not made or endorsed by Anthropic.
+`"claude": false` in the settings turns this off.
+
 ## Formatting
 
 `Shift+Alt+F` formats the file, with the tool its language usually has and your
@@ -316,6 +337,8 @@ server's shell profile.
 npm test        # unit tests
 npm run e2e     # runs Asciide in a pseudo-terminal and types at it
 ```
+
+`tools/demo.mjs` and `tools/gif.py` record the tour at the top of this page.
 
 [test-env](test-env/README.md) has a throwaway Linux box in Docker for trying
 it over real SSH. `src/app.js` holds the layout and key handling; `src/screen.js`

@@ -83,7 +83,8 @@ function launch(app, task) {
   });
 }
 
-function go(app, task) {
+// Save every window with unsaved text. The titles, or null when one failed.
+export function saveAll(app, otherwise) {
   const saved = [];
   for (const d of app.wins) {
     if (!d?.file || !d.dirty || d.readOnly) continue;
@@ -91,10 +92,17 @@ function go(app, task) {
       d.save();
       saved.push(d.title);
     } catch (e) {
-      return app.flash(`! not run: could not save ${d.title}: ${e.message}`);
+      app.flash(`! ${otherwise}: could not save ${d.title}: ${e.message}`);
+      return null;
     }
   }
   if (saved.length) app.markSecrets();
+  return saved;
+}
+
+function go(app, task) {
+  const saved = saveAll(app, 'not run');
+  if (!saved) return;
   const i = app.terms.findIndex((t) => t?.run);
   if (i >= 0) {
     app.selectTerminal(i); // brings its half of a split to the front

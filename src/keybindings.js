@@ -53,6 +53,7 @@ export const COMMANDS = {
   'git.blame': { label: 'Show / hide who last changed each line', when: 'editor' },
   'git.lineCommit': { label: 'Show the commit that last changed this line', when: 'editor' },
   'git.fileHistory': { label: 'List the commits that changed this file', when: 'editor' },
+  'claude.ask': { label: 'Ask Claude Code about the selected lines, or the file', when: 'noShell' },
   'editor.hover': { label: 'Show information about the word under the cursor', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
@@ -107,6 +108,8 @@ export const DEFAULT_BINDINGS = {
   'ctrl+k o': ['git.lineCommit'],
   'ctrl+k ctrl+h': ['git.fileHistory'],
   'ctrl+k h': ['git.fileHistory'],
+  'ctrl+k ctrl+a': ['claude.ask'],
+  'ctrl+k a': ['claude.ask'],
   'ctrl+space': ['editor.complete'],
 };
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];

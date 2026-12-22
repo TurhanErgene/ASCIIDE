@@ -55,7 +55,7 @@ function docsIn(app, root) {
 
 // Show what git left on disk in the windows of these files. Text typed in the
 // meantime is kept.
-function reload(app, docs) {
+export function reload(app, docs) {
   let kept = '';
   for (const d of docs) {
     const i = app.wins.indexOf(d);
@@ -67,6 +67,7 @@ function reload(app, docs) {
       if (e.code === 'ENOENT' && !d.dirty) app.wins[i] = null; // not in this version
       continue;
     }
+    d.stamp = now.stamp;
     if (now.lines.join('\n') === d.lines.join('\n') && now.eol === d.eol) continue;
     if (d.dirty) {
       kept = d.title;
