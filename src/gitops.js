@@ -220,6 +220,25 @@ export function abortMerge(app) {
   }, true);
 }
 
+// Tell git the user trusts this repository, if they say so. `then` runs after.
+export function askTrust(app, dir, then) {
+  app.ask("Trust this repository?   y yes   n no   Another user owns it, and a repository's settings can start programs", (k) => {
+    if (k.name === 'y') {
+      const r = git(app.cwd, ['config', '--global', '--add', 'safe.directory', dir]);
+      app.git.refresh();
+      app.branch.at = 0;
+      app.explorer.marks.poll(true);
+      if (!r.ok) app.flash(`! ${gitError(r.err)}`);
+      else {
+        app.flash('git trusts this repository now');
+        then?.();
+      }
+    }
+    return ['y', 'n', 'escape'].includes(k.name);
+  });
+  app.requestRender();
+}
+
 // Local branches, newest first, then those only a server has.
 export function parseBranches(out, remotes) {
   const local = [];

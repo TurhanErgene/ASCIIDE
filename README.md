@@ -198,6 +198,11 @@ commits of the open file, also from before it was renamed. `Ctrl+K` then `B`
 shows who last changed each line and when, and `Ctrl+K` then `O` opens that
 line's commit.
 
+Git refuses a repository that another user owns, such as one inside WSL opened
+from Windows. Asciide asks whether you trust it, and on yes adds it to git's
+`safe.directory` list. For a project in WSL it is better, and much faster, to
+install Asciide inside WSL and run `acd` there.
+
 ## Run and build
 
 `F5` runs your project in a terminal of its own, after saving unsaved files. It

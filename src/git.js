@@ -7,7 +7,7 @@ import { truncate } from './width.js';
 // The git view in the sidebar: branch, staged and changed files, with keys
 // to look at diffs, stage, unstage and commit. Talks to the git command.
 
-const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+export const ENV = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
 
 export function git(cwd, args, timeout = 5000) {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', timeout, env: ENV, windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
@@ -26,6 +26,14 @@ export function gitAsync(cwd, args, timeout = 120000, input = null) {
       p.stdin?.end(input);
     }
   });
+}
+
+// Git refuses a repository that another user owns (from Windows, all those in
+// WSL) until the user says it is fine. Returns the name git wants in its list
+// of trusted folders, or null when something else is wrong.
+export function untrusted(err) {
+  if (!/dubious ownership/i.test(err || '')) return null;
+  return /safe\.directory\s+(.+?)\s*$/m.exec(err)?.[1].replace(/^'(.*)'$/, '$1') || null;
 }
 
 // Parse `git status --porcelain=v1 -b -z`.
@@ -177,15 +185,17 @@ export class GitView {
     this.top = 0;
     this.at = 0;
     this.busy = '';
+    this.distrust = null; // see untrusted()
   }
 
   refresh() {
     this.at = Date.now();
     const top = git(this.cwd, ['rev-parse', '--show-toplevel']);
+    this.distrust = top.ok ? null : untrusted(top.err);
     if (!top.ok) {
       this.root = null;
       this.st = null;
-      this.error = /not a git repository/i.test(top.err) ? 'not a git repository' : top.err.split('\n')[0];
+      this.error = /not a git repository/i.test(top.err) ? 'not a git repository' : this.distrust ? 'git does not trust this folder' : top.err.split('\n')[0];
       return;
     }
     this.root = path.resolve(top.out.trim());
@@ -243,6 +253,7 @@ export class GitView {
     if (k.ctrl || k.alt) return null;
     const n = this.files().length;
     const name = k.ch && k.ch !== ' ' ? k.ch : k.name;
+    if (this.distrust && (name === 't' || name === 'enter')) return { action: 'trust' };
     switch (name) {
       case 'up': case 'k': if (n) this.sel = (this.sel - 1 + n) % n; return null;
       case 'down': case 'j': if (n) this.sel = (this.sel + 1) % n; return null;
@@ -279,6 +290,10 @@ export class GitView {
     if (!this.st) {
       line(this.error || 'reading git status...', T.dim);
       y++;
+      if (this.distrust) {
+        line('Another user owns it.', T.dim);
+        line('t  trust it', T.text);
+      }
       if (this.error === 'not a git repository') {
         line('Start one from a terminal:', T.dim);
         line('  git init', T.text);

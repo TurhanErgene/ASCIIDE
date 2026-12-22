@@ -159,3 +159,52 @@ test('where there is no history it says so', async () => {
   n.press('\x0b', 'h');
   await n.until(() => /not in a git repository/.test(n.say()), 'no repository');
 });
+
+test('a repository of another user: asks, adds it to the trusted ones, goes on', async () => {
+  const w = world();
+  w.put('a.txt', 'one\n');
+  w.commit('first');
+  // Git can be told to see another owner; its settings go to a file of ours.
+  const conf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitcfg-')), 'config');
+  fs.writeFileSync(conf, '');
+  const { ENV } = await import('../src/git.js');
+  Object.assign(ENV, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_GLOBAL: conf });
+  try {
+    w.open('a.txt');
+    w.press('\x0b', 'b');
+    await w.until(() => w.app.prompt, 'the question');
+    assert.match(w.app.prompt.text, /^Trust this repository\?/);
+    w.press('n');
+    assert.equal(fs.readFileSync(conf, 'utf8'), '', 'no means no');
+    w.app.toggleGit();
+    assert.match(w.app.prompt.text, /^Trust/);
+    w.press('\x1b');
+    await w.until(() => !w.app.prompt, 'the question to close');
+    assert.match(w.draw().join('\n'), /t  trust it/);
+    w.app.focusEditor();
+    w.press('\x0b', 'h');
+    await w.until(() => w.app.prompt, 'the question');
+    w.press('y');
+    await w.until(() => w.app.palette, 'the history, after yes');
+    assert.match(fs.readFileSync(conf, 'utf8'), /directory = /);
+    assert.equal(w.app.git.st.branch, 'main');
+  } finally {
+    delete ENV.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    delete ENV.GIT_CONFIG_GLOBAL;
+  }
+});
+
+test('the name git wants for a repository in WSL', async () => {
+  const { untrusted } = await import('../src/git.js');
+  const err = "fatal: detected dubious ownership in repository at '//wsl.localhost/Debian/home/ada/x y'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory '%(prefix)///wsl.localhost/Debian/home/ada/x y'";
+  assert.equal(untrusted(err), '%(prefix)///wsl.localhost/Debian/home/ada/x y');
+  assert.equal(untrusted('fatal: not a git repository'), null);
+});
+
+test('Ctrl+K H without a file says what is missing', () => {
+  const w = world({ repo: false });
+  w.press('\x0b', 'h');
+  assert.match(w.say(), /^Ctrl\+K then H works in a file: open one with Alt\+O first/);
+  w.press('\x0b', 'j');
+  assert.match(w.say(), /nothing bound to that/);
+});

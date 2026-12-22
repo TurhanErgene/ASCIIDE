@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { Doc } from './editor.js';
-import { gitAsync } from './git.js';
+import { gitAsync, untrusted } from './git.js';
+import { askTrust } from './gitops.js';
 import { DIFF_LANG } from './highlight.js';
 import { Palette } from './palette.js';
 
@@ -54,6 +55,13 @@ export function parseBlame(out) {
 
 const free = (app) => !app.palette && !app.textIn && !app.prompt && !app.searchOpen && !app.chord && !app.exiting;
 
+// Git wants to know whether the folder is trusted: ask, then try again.
+function distrusted(app, err, again) {
+  const dir = untrusted(err);
+  if (dir) free(app) ? askTrust(app, dir, again) : app.flash('! git does not trust this folder: Alt+G, then t');
+  return !!dir;
+}
+
 async function list(app, cwd, args, title, open) {
   app.flash('reading the history ...', 30000);
   const r = await gitAsync(cwd, ['-c', 'core.quotePath=false', 'log', `-n${MAX}`, '--no-color', FORMAT, ...args]);
@@ -73,6 +81,7 @@ async function list(app, cwd, args, title, open) {
 export function log(app) {
   const g = app.git;
   if (!g.root) g.refresh();
+  if (g.distrust) return askTrust(app, g.distrust, () => log(app));
   if (!g.root) return app.flash(`! ${g.error || 'not a git repository'}`);
   return list(app, g.root, [], `HISTORY OF ${g.st?.branch || 'HEAD'}`, (c) => show(app, g.root, c.hash));
 }
@@ -82,6 +91,7 @@ export async function fileLog(app, file) {
   if (!file) return app.flash('! this window has no file');
   const cwd = path.dirname(file);
   const top = await gitAsync(cwd, ['rev-parse', '--show-toplevel']);
+  if (distrusted(app, top.err, () => fileLog(app, file))) return;
   if (!top.ok) return app.flash(`! ${/not a git repository/i.test(top.err) ? 'not in a git repository' : first(top.err)}`), app.requestRender();
   const root = path.resolve(top.out.trim());
   return list(app, cwd, ['--follow', '--name-only', '--', path.basename(file)], `HISTORY OF ${path.basename(file)}`, (c) => show(app, root, c.hash, c.file));
@@ -134,7 +144,7 @@ async function refresh(app, d, say = false) {
   if (d.blame !== b || app.exiting) return;
   if (!r.ok) {
     d.blame = null;
-    app.flash(`! ${why(r.err)}`);
+    if (!distrusted(app, r.err, () => toggleBlame(app, d))) app.flash(`! ${why(r.err)}`);
   } else {
     b.lines = parseBlame(r.out);
     for (const c of new Set(b.lines)) c.age = age(c.at);
@@ -170,6 +180,7 @@ export async function lineCommit(app, d) {
   if (!c) {
     const r = await blameOf(d);
     app.requestRender();
+    if (distrusted(app, r.err, () => lineCommit(app, d))) return;
     if (!r.ok) return app.flash(`! ${why(r.err)}`);
     c = parseBlame(r.out)[cy];
   }

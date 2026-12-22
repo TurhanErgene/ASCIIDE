@@ -219,6 +219,8 @@ Git ({git})
   Ctrl+K H       history of the open file, followed through renames
   Ctrl+K B       who last changed each line, and when; again turns it off
   Ctrl+K O       show the commit that last changed the line of the cursor
+  Git does not trust a repository that another user owns, such as one in WSL
+  opened from Windows. Asciide asks whether you do; t in the git view again.
 
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
@@ -621,8 +623,13 @@ export class App {
   onSecondKey(k) {
     const first = this.pair;
     this.pair = null;
-    const name = lookupSecond(this.bindings, first, k)?.find((c) => this.bindingApplies(COMMANDS[c].when));
+    const cmds = lookupSecond(this.bindings, first, k);
+    const name = cmds?.find((c) => this.bindingApplies(COMMANDS[c].when));
     if (name) return this.runCommand(name);
+    if (cmds?.some((c) => COMMANDS[c].when === 'editor')) {
+      const what = COMMANDS[cmds[0]].label;
+      return this.flash(`${bindingLabel(first)} then ${keyLabel(k)} works in a file: ${this.curDoc() ? 'go to the editor' : `open one with Alt+${this.key('open')}`} first   (${what[0].toLowerCase()}${what.slice(1)})`, 6000);
+    }
     if (k.name === 'escape') return;
     this.flash(`${bindingLabel(first)} then ${keyLabel(k)}: nothing bound to that`);
   }
@@ -2010,6 +2017,7 @@ export class App {
     this.sidebar = true;
     this.setFocus('explorer');
     this.git.refresh();
+    if (this.git.distrust) gitops.askTrust(this, this.git.distrust);
   }
 
   // From the command list: show the git view, where questions and news appear.
@@ -2051,6 +2059,7 @@ export class App {
       case 'commit': return this.gitCommit();
       case 'push': case 'pull': case 'fetch': case 'branches': case 'stash': case 'stashes':
         return gitops[r.action](this);
+      case 'trust': return gitops.askTrust(this, g.distrust);
       case 'log': return void history.log(this);
       case 'fileLog': return void history.fileLog(this, g.abs(was));
       case 'refreshed': return this.flash('git status refreshed');
