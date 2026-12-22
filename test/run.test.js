@@ -75,6 +75,7 @@ test('places in the output of compilers and programs', () => {
   assert.deepEqual(at('m.c:5:3: error: x', 'm.c:5:9: error: y', 'm.c:1:1: note: here', 't.ts(4,2): error TS1', 'Makefile:3: *** x'), ['m.c:5:2', 't.ts:4:1', 'Makefile:3:0']);
   assert.deepEqual(at(`    at f (${path.join(dir, 'with space.js')}:3:7)`, `    at g (${path.join(dir, 'node_modules/x/i.js')}:1:1)`, '    at node:internal/x.js:1:2'), ['with space.js:3:6']);
   assert.deepEqual(at(`${new URL(`file://${path.join(dir, 'with space.js').replaceAll('\\', '/').replace(/^(?=\w:)/, '/')}`)}:8:1`), ['with space.js:8:0']);
+  assert.deepEqual(at('with space.js: line 4: nope: command not found'), ['with space.js:4:0']);
   assert.deepEqual(at('listening on localhost:3000 at 12:30:45', 'nothere.c:3:1: error'), []);
 });
 

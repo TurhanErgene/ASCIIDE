@@ -230,7 +230,8 @@ export function findPlaces(lines, dir, root = dir) {
     for (const [f, n] of trace.reverse()) add(f, n, 1);
     trace = [];
   };
-  for (const l of lines) {
+  for (const raw of lines) {
+    const l = raw.replace(/(\.\w+): line (\d+):/, '$1:$2:'); // bash
     const py = PY.exec(l);
     if (py) {
       trace.push([find(py[1]), Number(py[2])]);
