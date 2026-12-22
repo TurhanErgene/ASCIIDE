@@ -50,6 +50,9 @@ export const COMMANDS = {
   'editor.back': { label: 'Go back to where you jumped from', when: 'editor' },
   'editor.references': { label: 'Find every use of the word', when: 'editor' },
   'editor.rename': { label: 'Rename the word everywhere', when: 'editor' },
+  'git.blame': { label: 'Show / hide who last changed each line', when: 'editor' },
+  'git.lineCommit': { label: 'Show the commit that last changed this line', when: 'editor' },
+  'git.fileHistory': { label: 'List the commits that changed this file', when: 'editor' },
   'editor.hover': { label: 'Show information about the word under the cursor', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
@@ -98,6 +101,12 @@ export const DEFAULT_BINDINGS = {
   f2: ['editor.rename'],
   'ctrl+k ctrl+i': ['editor.hover'],
   'ctrl+k i': ['editor.hover'],
+  'ctrl+k ctrl+b': ['git.blame'],
+  'ctrl+k b': ['git.blame'],
+  'ctrl+k ctrl+o': ['git.lineCommit'],
+  'ctrl+k o': ['git.lineCommit'],
+  'ctrl+k ctrl+h': ['git.fileHistory'],
+  'ctrl+k h': ['git.fileHistory'],
   'ctrl+space': ['editor.complete'],
 };
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];

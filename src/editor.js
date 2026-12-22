@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { T } from './theme.js';
-import { charWidth } from './width.js';
+import { charWidth, strWidth, truncate } from './width.js';
 import { detectLang, tokenize } from './highlight.js';
 
 // A plain-text editing window: cursor, selection, scrolling, auto-indent,
@@ -11,6 +11,7 @@ import { detectLang, tokenize } from './highlight.js';
 export const editorPrefs = { tabSize: 4, insertSpaces: true };
 const MAX_BYTES = 8 * 1024 * 1024;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const BLAME_W = 17; // columns for "who and when" beside the lines
 const isWord = (c) => /[\p{L}\p{N}_]/u.test(c);
 const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
 const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
@@ -85,6 +86,8 @@ export class Doc {
     this.lang = readOnly ? null : detectLang(file);
     this.hlStates = [false];
     this.hlFrom = Infinity;
+    this.rev = 0; // goes up with every change
+    this.blame = null; // { lines, rev }: who last changed each line (history.js)
     this.diags = new Map(); // line -> { sev, msg, from, to } from a language server
   }
 
@@ -506,6 +509,7 @@ export class Doc {
     }
     this.lastKind = kind;
     this.lastAt = now;
+    this.rev++;
     this.dirty = true;
     this.hlFrom = Math.min(this.hlFrom, Math.max(0, Math.min(this.cy, this.anchor?.cy ?? this.cy) - 1));
     return true;
@@ -539,6 +543,7 @@ export class Doc {
     this.cy = clamp(s.cy, 0, this.lines.length - 1);
     this.setX(clamp(s.cx, 0, this.line().length));
     this.lastKind = '';
+    this.rev++;
     this.dirty = true;
     this.hlFrom = 0;
     return true;
@@ -830,10 +835,29 @@ export class Doc {
     return tokenize(this.lines[ln], this.lang, this.hlStates[ln]).st;
   }
 
+  // Columns left of the text: who changed the line (where there is room), its
+  // number, and a mark for errors.
+  gutter(w) {
+    this.blameW = this.blame && w >= 60 ? BLAME_W : 0;
+    return this.blameW + String(this.lines.length).length + 4; // " 12 | "
+  }
+
+  // Lines of one commit in a row show it once.
+  drawBlame(scr, x, y, ln) {
+    const { lines, rev } = this.blame;
+    const c = lines[ln];
+    if (!c || (ln > this.top && lines[ln - 1] === c)) return;
+    const st = rev === this.rev ? (ln === this.cy ? T.gutterCur : T.gutter) : T.dim;
+    if (c.none) return void scr.text(x + 1, y, 'not committed', T.dim);
+    scr.text(x + 1, y, truncate(c.author, BLAME_W - 6), st);
+    scr.text(x + BLAME_W - strWidth(c.age), y, c.age, st);
+  }
+
   // Draw into rect r; returns the screen cursor position when focused.
   render(scr, r, focused) {
     const digits = String(this.lines.length).length;
-    const gw = digits + 4; // " 12 | "
+    const gw = this.gutter(r.w);
+    const bw = this.blameW;
     const tw = Math.max(1, r.w - gw);
     if (this.centerNext && (this.cy < this.top || this.cy >= this.top + r.h)) this.top = Math.max(0, this.cy - Math.floor(r.h / 2));
     this.centerNext = false;
@@ -851,14 +875,15 @@ export class Doc {
       const ln = this.top + i;
       const y = r.y + i;
       if (ln >= this.lines.length) {
-        scr.text(r.x, y, ' '.repeat(digits) + '~', T.dim);
+        scr.text(r.x + bw, y, ' '.repeat(digits) + '~', T.dim);
         continue;
       }
       const dg = this.diags.get(ln);
       const gst = ln === this.cy ? T.gutterCur : T.gutter;
-      scr.text(r.x, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
-      if (dg) scr.text(r.x + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
-      else scr.text(r.x + digits + 2, y, '| ', gst);
+      if (bw) this.drawBlame(scr, r.x, y, ln);
+      scr.text(r.x + bw, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
+      if (dg) scr.text(r.x + bw + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
+      else scr.text(r.x + bw + digits + 2, y, '| ', gst);
       this.drawLine(scr, r.x + gw, y, ln, tw, sel);
     }
     // The terminal shows one cursor; draw the others. Not at a selection: the

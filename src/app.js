@@ -21,6 +21,7 @@ import { GitMarks, GitView, git, gitAsync } from './git.js';
 import * as gitops from './gitops.js';
 import * as runner from './runner.js';
 import * as refs from './refs.js';
+import * as history from './history.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
@@ -201,9 +202,15 @@ Git ({git})
   p              pull                  P          push (asks to publish a new branch)
   f              fetch: look for news  b          switch branch, or make one
   z              stash the changes     Z          bring a stash back
+  l              history: all commits  h          history of the selected file
   When you and the server both have new commits, p asks: merge or rebase.
   Nothing is ever force-pushed. Files with unsaved text stop a pull, a switch
   and a stash. A login git needs has to be given once in a terminal.
+  In a history, type to filter by message, name or number; Enter shows what
+  the commit changed. In the editor:
+  Ctrl+K H       history of the open file, followed through renames
+  Ctrl+K B       who last changed each line, and when; again turns it off
+  Ctrl+K O       show the commit that last changed the line of the cursor
 
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
@@ -667,6 +674,9 @@ export class App {
       case 'editor.back': return this.jumpBack();
       case 'editor.references': return refs.find(this, d);
       case 'editor.rename': return refs.rename(this, d);
+      case 'git.blame': return void history.toggleBlame(this, d);
+      case 'git.lineCommit': return void history.lineCommit(this, d);
+      case 'git.fileHistory': return void history.fileLog(this, d.file);
       case 'editor.hover': return this.showHover(d);
     }
   }
@@ -987,7 +997,7 @@ export class App {
   // Place the cursor at the mouse in a file window (extend = keep the anchor).
   mouseToDoc(d, r, m, extend) {
     d.extra = [];
-    const gw = String(d.lines.length).length + 4;
+    const gw = d.gutter(r.w);
     const ln = Math.max(0, Math.min(d.lines.length - 1, d.top + m.y - r.y));
     const want = Math.max(0, m.x - r.x - gw + d.scrollX);
     const line = d.lines[ln];
@@ -1995,7 +2005,7 @@ export class App {
     const next = before[g.sel + 1];
     const r = g.handleKey(k);
     if (!r) return;
-    if (g.busy && !['diff', 'open', 'refreshed'].includes(r.action)) return this.flash(`! git is still ${g.busy}`);
+    if (g.busy && !['diff', 'open', 'refreshed', 'log', 'fileLog'].includes(r.action)) return this.flash(`! git is still ${g.busy}`);
     const after = (res, ok) => {
       g.refresh();
       // keep the cursor on the file that came next, so s s s walks the list
@@ -2019,6 +2029,8 @@ export class App {
       case 'commit': return this.gitCommit();
       case 'push': case 'pull': case 'fetch': case 'branches': case 'stash': case 'stashes':
         return gitops[r.action](this);
+      case 'log': return void history.log(this);
+      case 'fileLog': return void history.fileLog(this, g.abs(was));
       case 'refreshed': return this.flash('git status refreshed');
     }
   }
@@ -2151,6 +2163,7 @@ export class App {
           g.busy = '';
           g.refresh();
           this.branch.at = 0;
+          history.staleBlame(this);
           this.flash(r.ok ? `committed: ${msg}${note}` : `! commit failed: ${(r.err || r.out).split('\n')[0]}`);
         } catch (e) {
           g.busy = '';
@@ -2305,6 +2318,10 @@ export class App {
       { label: 'Git: Switch or create a branch', keys: 'b (git)', run: () => this.gitDo('branches') },
       { label: 'Git: Stash the changes', keys: 'z (git)', run: () => this.gitDo('stash') },
       { label: 'Git: Bring back a stash', keys: 'Z (git)', run: () => this.gitDo('stashes') },
+      { label: 'Git: History (all commits)', keys: 'l (git)', run: () => void history.log(this) },
+      { label: 'Git: History of this file', keys: 'Ctrl+K H', run: () => void history.fileLog(this, this.curDoc()?.file) },
+      { label: 'Git: Who changed each line (blame)', keys: 'Ctrl+K B', run: () => (this.curDoc() ? void history.toggleBlame(this, this.curDoc()) : this.flash('no file open')) },
+      { label: 'Git: Commit that last changed this line', keys: 'Ctrl+K O', run: () => (this.curDoc() ? void history.lineCommit(this, this.curDoc()) : this.flash('no file open')) },
       { label: 'Git: Abort merge', keys: '', run: () => this.gitDo('abortMerge') },
       { label: 'Git: Scan for secrets (API keys, .env files)', keys: '', run: () => this.scanSecrets() },
       { label: 'View: Show / hide sidebar', keys: 'Ctrl+B', run: () => this.toggleSidebar() },
@@ -2407,6 +2424,7 @@ export class App {
       return scr.flush(null);
     }
     this.fixFocus();
+    history.keepBlame(this);
     const L = this.layout();
     if (L.panel) {
       const { cur, other } = splitRects(L.panel, this.panes.term, TERM_MIN);
@@ -2622,6 +2640,8 @@ export class App {
     if (!d) return `Enter or Alt+${this.key('explorer')}: browse files    Alt+${this.key('terminal')} then 1-9: terminals`;
     const dg = d.diags.get(d.cy);
     if (dg) return `${dg.sev === 1 ? 'error' : dg.sev === 2 ? 'warning' : 'note'}: ${dg.msg}`;
+    const by = d.blame?.rev === d.rev && d.blame.lines[d.cy];
+    if (by) return history.describe(by);
     return `${d.file ? this.rel(d.file) : d.title}${d.dirty ? ' *' : ''}    ${d.status()}`;
   }
 
@@ -2681,8 +2701,8 @@ export class App {
     const P = 'Alt+';
     const k = (w) => K(this.key(w));
     const note = this.note && this.note.until > Date.now() ? this.note : null;
-    // A message, or an error under the cursor, needs the room more than key hints.
-    const focusLong = note || this.focus === 'editor' && this.curDoc()?.diags.get(this.curDoc().cy) ? null : this.focusHints(P, k);
+    // A message, an error under the cursor or who changed the line needs the room more than key hints.
+    const focusLong = note || this.focus === 'editor' && (this.curDoc()?.diags.get(this.curDoc().cy) || this.curDoc()?.blame) ? null : this.focusHints(P, k);
     const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
     const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;

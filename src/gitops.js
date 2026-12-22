@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { forgetFiles } from './files.js';
 import { git, gitAsync } from './git.js';
+import { staleBlame } from './history.js';
 import { Palette } from './palette.js';
 
 // What the git view does beyond staging and committing: push, pull, fetch,
@@ -109,6 +110,7 @@ async function job(app, busy, work, files = false) {
   if (kept) msg = `! ${kept} changed on disk too; your unsaved text was kept, saving replaces the other`;
   g.refresh();
   app.branch.at = 0;
+  staleBlame(app);
   app.explorer.marks.poll(true);
   if (files) {
     app.explorer.refresh();

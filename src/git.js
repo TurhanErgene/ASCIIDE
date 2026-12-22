@@ -16,11 +16,15 @@ export function git(cwd, args, timeout = 5000) {
 }
 
 // Slow commands (commit may run hooks) without freezing the screen.
-export function gitAsync(cwd, args, timeout = 120000) {
+export function gitAsync(cwd, args, timeout = 120000, input = null) {
   return new Promise((resolve) => {
-    execFile('git', args, { cwd, encoding: 'utf8', timeout, env: ENV, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, out, err) => {
+    const p = execFile('git', args, { cwd, encoding: 'utf8', timeout, env: ENV, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (e, out, err) => {
       resolve({ ok: !e, out: out || '', err: (err || e?.message || '').trim() });
     });
+    if (input !== null) {
+      p.stdin?.on('error', () => {}); // git may stop before reading it all
+      p.stdin?.end(input);
+    }
   });
 }
 
@@ -258,6 +262,8 @@ export class GitView {
       case 'b': return { action: 'branches' };
       case 'z': return { action: 'stash' };
       case 'Z': return { action: 'stashes' };
+      case 'l': return { action: 'log' };
+      case 'h': return this.selected ? { action: 'fileLog' } : null;
       case 'r': case 'R': this.refresh(); return { action: 'refreshed' };
     }
     return null;
@@ -285,7 +291,7 @@ export class GitView {
     if (this.busy) line(this.busy, T.key);
     y++;
     const hints = ['Enter diff  c commit', 'Space stage/unstage', 'S/U all   o open'];
-    if (r.h >= 16) hints.push('p pull P push f fetch', 'b branch  z/Z stash');
+    if (r.h >= 16) hints.push('p pull P push f fetch', 'b branch  z/Z stash', 'l history h of file');
     const hintRows = r.h >= 12 ? hints.length + 1 : 0;
     const listTop = y;
     const listH = Math.max(1, r.y + r.h - hintRows - listTop);

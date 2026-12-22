@@ -18,7 +18,7 @@ any server you can SSH into, with VS Code-like keys.
 - **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
   file with `F2`
 - **Git:** changed files marked in the tree; diff, stage, commit, push,
-  pull, branches and stashes in the sidebar
+  pull, branches and stashes in the sidebar; history, and who changed a line
 - **Search** in every file, and open any file by typing part of its name
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
@@ -181,11 +181,18 @@ and errors appear too:
 | `p` / `P` / `f` | pull / push / fetch |
 | `b` | switch to another branch, or make one |
 | `z` / `Z` | stash the changes / bring a stash back |
+| `l` / `h` | history of the branch / of the selected file |
 
 When you and the server both have new commits, `p` asks whether to merge or
 rebase. Asciide never force-pushes, and files with unsaved text stop a pull, a
 switch or a stash. Open windows follow what git changes on disk. If the server
 wants a login, run `git push` once in a terminal.
+
+In a history, type to filter by message, author or commit number, and `Enter`
+shows what the commit changed. In the editor, `Ctrl+K` then `H` lists the
+commits of the open file, also from before it was renamed. `Ctrl+K` then `B`
+shows who last changed each line and when, and `Ctrl+K` then `O` opens that
+line's commit.
 
 ## Run and build
 
