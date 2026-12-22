@@ -18,6 +18,7 @@ import { LineInput } from './lineinput.js';
 import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitMarks, GitView, git, gitAsync } from './git.js';
+import * as gitops from './gitops.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
@@ -179,6 +180,12 @@ Git ({git})
   Space          stage / unstage       s / u      stage / unstage
   S / U          stage / unstage all   c          commit (asks for a message)
   o              open the file         r          refresh
+  p              pull                  P          push (asks to publish a new branch)
+  f              fetch: look for news  b          switch branch, or make one
+  z              stash the changes     Z          bring a stash back
+  When you and the server both have new commits, p asks: merge or rebase.
+  Nothing is ever force-pushed. Files with unsaved text stop a pull, a switch
+  and a stash. A login git needs has to be given once in a terminal.
 
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
@@ -1930,6 +1937,14 @@ export class App {
     this.git.refresh();
   }
 
+  // From the command list: show the git view, where questions and news appear.
+  gitDo(what) {
+    this.sideView = 'git';
+    this.sidebar = true;
+    this.setFocus('explorer');
+    return gitops[what](this);
+  }
+
   gitKey(k) {
     const g = this.git;
     const before = g.files();
@@ -1937,6 +1952,7 @@ export class App {
     const next = before[g.sel + 1];
     const r = g.handleKey(k);
     if (!r) return;
+    if (g.busy && !['diff', 'open', 'refreshed'].includes(r.action)) return this.flash(`! git is still ${g.busy}`);
     const after = (res, ok) => {
       g.refresh();
       // keep the cursor on the file that came next, so s s s walks the list
@@ -1958,6 +1974,8 @@ export class App {
         return after(res, 'unstaged everything');
       }
       case 'commit': return this.gitCommit();
+      case 'push': case 'pull': case 'fetch': case 'branches': case 'stash': case 'stashes':
+        return gitops[r.action](this);
       case 'refreshed': return this.flash('git status refreshed');
     }
   }
@@ -2066,8 +2084,11 @@ export class App {
 
   gitCommit() {
     const g = this.git;
+    if (g.busy) return this.flash(`! git is still ${g.busy}`);
     g.refresh();
     if (!g.root) return this.flash('! not a git repository');
+    const clash = g.st?.changes.find((e) => e.code === 'U');
+    if (clash) return this.flash(`! ${clash.path} still has a conflict: fix it, then stage it with s`);
     if (!g.st?.staged.length) return this.flash('! nothing staged - Space or s stages a file, S stages everything');
     const n = g.st.staged.length;
     this.askText({
@@ -2229,6 +2250,13 @@ export class App {
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
       { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
+      { label: 'Git: Push', keys: 'P (git)', run: () => this.gitDo('push') },
+      { label: 'Git: Pull', keys: 'p (git)', run: () => this.gitDo('pull') },
+      { label: 'Git: Fetch', keys: 'f (git)', run: () => this.gitDo('fetch') },
+      { label: 'Git: Switch or create a branch', keys: 'b (git)', run: () => this.gitDo('branches') },
+      { label: 'Git: Stash the changes', keys: 'z (git)', run: () => this.gitDo('stash') },
+      { label: 'Git: Bring back a stash', keys: 'Z (git)', run: () => this.gitDo('stashes') },
+      { label: 'Git: Abort merge', keys: '', run: () => this.gitDo('abortMerge') },
       { label: 'Git: Scan for secrets (API keys, .env files)', keys: '', run: () => this.scanSecrets() },
       { label: 'View: Show / hide sidebar', keys: 'Ctrl+B', run: () => this.toggleSidebar() },
       { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
@@ -2556,7 +2584,7 @@ export class App {
   // Status bar keys for what has the focus; null means the global ones.
   focusHints(P, k) {
     const sk = (w) => `${P}${k(w)}`;
-    if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('o')} open  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
+    if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('p')} pull ${K('P')} push ${K('b')} branch  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
     if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
     if (this.focus === 'editor' && this.curDoc()) return `${K('Ctrl+S')} save ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;

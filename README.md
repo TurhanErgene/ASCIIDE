@@ -13,7 +13,8 @@ any server you can SSH into, with VS Code-like keys.
   Verilog), and word completion without one
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
-- **Git:** changed files marked in the tree; diff, stage and commit in the sidebar
+- **Git:** changed files marked in the tree; diff, stage, commit, push,
+  pull, branches and stashes in the sidebar
 - **Search** in every file, and open any file by typing part of its name
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
@@ -162,6 +163,24 @@ and errors appear too:
 | C, C++ | clangd |
 | Verilog, SystemVerilog | verible-verilog-ls or svls |
 
+
+## Git
+
+`Alt+G` shows the changed files. In that list:
+
+| Key | |
+|---|---|
+| `Enter` | show the diff |
+| `Space`, `S` / `U` | stage or unstage the file, or all of them |
+| `c` | commit what is staged |
+| `p` / `P` / `f` | pull / push / fetch |
+| `b` | switch to another branch, or make one |
+| `z` / `Z` | stash the changes / bring a stash back |
+
+When you and the server both have new commits, `p` asks whether to merge or
+rebase. Asciide never force-pushes, and files with unsaved text stop a pull, a
+switch or a stash. Open windows follow what git changes on disk. If the server
+wants a login, run `git push` once in a terminal.
 
 ## Definitions
 

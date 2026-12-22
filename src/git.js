@@ -27,7 +27,7 @@ export function gitAsync(cwd, args, timeout = 120000) {
 // Parse `git status --porcelain=v1 -b -z`.
 export function parseStatus(raw) {
   const parts = raw.split('\0');
-  const res = { branch: '', upstream: '', ahead: 0, behind: 0, staged: [], changes: [] };
+  const res = { branch: '', upstream: '', ahead: 0, behind: 0, gone: false, staged: [], changes: [] };
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (!p) continue;
@@ -41,6 +41,7 @@ export function parseStatus(raw) {
         const b = /behind (\d+)/.exec(m[3] || '');
         res.ahead = a ? Number(a[1]) : 0;
         res.behind = b ? Number(b[1]) : 0;
+        res.gone = m[3] === 'gone'; // deleted on the server
       }
       continue;
     }
@@ -54,6 +55,10 @@ export function parseStatus(raw) {
       continue;
     }
     if (X === '!') continue;
+    if (X === 'U' || Y === 'U' || (X === Y && (X === 'A' || X === 'D'))) {
+      res.changes.push({ code: 'U', path: file, staged: false }); // a conflict, until it is staged
+      continue;
+    }
     if (X !== ' ') res.staged.push({ code: X, path: file, orig, staged: true });
     if (Y !== ' ') res.changes.push({ code: Y, path: file, staged: false });
   }
@@ -247,6 +252,12 @@ export class GitView {
       case 'S': return { action: 'stageAll' };
       case 'U': return { action: 'unstageAll' };
       case 'c': return { action: 'commit' };
+      case 'p': return { action: 'pull' };
+      case 'P': return { action: 'push' };
+      case 'f': return { action: 'fetch' };
+      case 'b': return { action: 'branches' };
+      case 'z': return { action: 'stash' };
+      case 'Z': return { action: 'stashes' };
       case 'r': case 'R': this.refresh(); return { action: 'refreshed' };
     }
     return null;
@@ -269,11 +280,12 @@ export class GitView {
       return;
     }
     const s = this.st;
-    const track = s.upstream ? ` -> ${s.upstream}${s.ahead ? ` +${s.ahead}` : ''}${s.behind ? ` -${s.behind}` : ''}` : '';
+    const track = s.upstream ? ` -> ${s.upstream}${s.ahead ? ` +${s.ahead}` : ''}${s.behind ? ` -${s.behind}` : ''}${s.gone ? ' (gone)' : ''}` : '';
     line(`${s.branch}${track}`, T.dir);
     if (this.busy) line(this.busy, T.key);
     y++;
     const hints = ['Enter diff  c commit', 'Space stage/unstage', 'S/U all   o open'];
+    if (r.h >= 16) hints.push('p pull P push f fetch', 'b branch  z/Z stash');
     const hintRows = r.h >= 12 ? hints.length + 1 : 0;
     const listTop = y;
     const listH = Math.max(1, r.y + r.h - hintRows - listTop);

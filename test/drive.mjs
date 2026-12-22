@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import pty from '@lydell/node-pty';
 import xterm from '@xterm/headless';
 
@@ -48,7 +49,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'git'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -547,6 +548,47 @@ const scenarios = {
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true });
+  },
+
+  // The git view against a server in a folder: branch, commit, push, stash.
+  async git() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitview-'));
+    const mine = path.join(dir, 'mine');
+    const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+    g(dir, 'init', '-q', '--bare', '-b', 'main', 'server.git');
+    g(dir, 'clone', '-q', 'server.git', 'mine');
+    for (const c of [['user.name', 't'], ['user.email', 't@example.invalid'], ['commit.gpgsign', 'false']]) g(mine, 'config', ...c);
+    g(mine, 'checkout', '-q', '-B', 'main');
+    fs.writeFileSync(path.join(mine, 'a.txt'), 'one\n');
+    g(mine, 'add', '-A');
+    g(mine, 'commit', '-q', '-m', 'first');
+    g(mine, 'push', '-q', '-u', 'origin', 'main');
+    fs.writeFileSync(path.join(mine, 'a.txt'), 'one\ntwo\n');
+    launch(['--no-server', mine], mine);
+    await sleep(3000);
+    await send('\x1bg', 600);
+    expect('the panel shows its keys', (t) => t.includes('p pull P push f fetch') && t.includes('z/Z stash'));
+    await send('b', 500);
+    snap('the branch list');
+    expect('lists the branch', (t) => t.includes('BRANCHES') && t.includes('* main') && t.includes('New branch'));
+    await type('new', 200);
+    await send(keys.enter, 300);
+    await type('topic', 200);
+    await send(keys.enter, 1500);
+    expect('on the new branch, in the title too', (t) => /git:topic/.test(t));
+    await send('S', 500);
+    await send('c', 300);
+    await type('second', 200);
+    await send(keys.enter, 1500);
+    await send('P', 500);
+    expect('asks before publishing', (t) => t.includes('Publish the branch topic to origin?'));
+    await send('y', 3000);
+    snap('published');
+    expect('published', (t) => t.includes('published topic to origin'));
+    expect('the server has it', () => g(path.join(dir, 'server.git'), 'log', '-1', '--format=%s', 'topic') === 'second');
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   },
 
   async look() {
