@@ -18,7 +18,22 @@ async function loadPty() {
       /* try the next one */
     }
   }
-  throw new Error('no PTY library found: run `npm install` in the Asciide folder');
+  // The library comes as one package per system. A copy installed on Windows
+  // and started from WSL (through /mnt/c) only has the Windows one.
+  const root = new URL('..', import.meta.url);
+  const want = `node-pty-${process.platform}-${process.arch}`;
+  let have = [];
+  try {
+    have = fs.readdirSync(new URL('node_modules/@lydell/', root)).filter((n) => n.startsWith('node-pty-'));
+  } catch {
+    /* not installed at all */
+  }
+  if (have.length && !have.includes(want))
+    throw new Error(
+      `this copy of Asciide was installed for another system (it has ${have.join(', ')}, this is ${process.platform}-${process.arch}).\n` +
+        '     From WSL, install it inside Linux too: npm install -g asciide'
+    );
+  throw new Error('no terminal library found: run `npm install` in the Asciide folder');
 }
 const pty = await loadPty();
 

@@ -116,7 +116,14 @@ export async function attach(name, { cwd = null, open = null } = {}) {
     sock = await startAndConnect(name, cwd);
     created = true;
     if (!sock) {
-      process.stderr.write(`acd: the session server did not start; see ${logPath(name)}\n`);
+      // Show why, not only where it is written.
+      let why = '';
+      try {
+        why = fs.readFileSync(logPath(name), 'utf8').trim().split('\n').slice(-6).join('\n');
+      } catch {
+        /* no log */
+      }
+      process.stderr.write(`acd: the session server did not start; see ${logPath(name)}\n${why ? `${why}\n` : ''}`);
       process.exit(1);
     }
   }
