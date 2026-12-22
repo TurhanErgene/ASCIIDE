@@ -49,7 +49,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'git'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'gitops', 'run'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -107,6 +107,12 @@ function expect(label, pred) {
 async function send(s, wait = 300) {
   proc.write(s);
   await sleep(wait);
+}
+
+// For steps that take as long as they take: look until it is there.
+async function until(label, pred, ms = 12000) {
+  for (const t0 = Date.now(); Date.now() - t0 < ms && !pred(screen().join('\n')); ) await sleep(50);
+  expect(label, pred);
 }
 
 async function type(s, wait = 300) {
@@ -551,7 +557,7 @@ const scenarios = {
   },
 
   // The git view against a server in a folder: branch, commit, push, stash.
-  async git() {
+  async gitops() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitview-'));
     const mine = path.join(dir, 'mine');
     const g = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
@@ -565,27 +571,55 @@ const scenarios = {
     g(mine, 'push', '-q', '-u', 'origin', 'main');
     fs.writeFileSync(path.join(mine, 'a.txt'), 'one\ntwo\n');
     launch(['--no-server', mine], mine);
-    await sleep(3000);
+    await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
     await send('\x1bg', 600);
-    expect('the panel shows its keys', (t) => t.includes('p pull P push f fetch') && t.includes('z/Z stash'));
+    await until('the panel shows its keys', (t) => t.includes('p pull P push f fetch') && t.includes('z/Z stash'));
     await send('b', 500);
     snap('the branch list');
-    expect('lists the branch', (t) => t.includes('BRANCHES') && t.includes('* main') && t.includes('New branch'));
+    await until('lists the branch', (t) => t.includes('BRANCHES') && t.includes('* main') && t.includes('New branch'));
     await type('new', 200);
     await send(keys.enter, 300);
     await type('topic', 200);
     await send(keys.enter, 1500);
-    expect('on the new branch, in the title too', (t) => /git:topic/.test(t));
+    await until('on the new branch, in the title too', (t) => /git:topic/.test(t));
     await send('S', 500);
     await send('c', 300);
     await type('second', 200);
-    await send(keys.enter, 1500);
+    await send(keys.enter);
+    await until('committed', (t) => t.includes('committed: second'));
     await send('P', 500);
-    expect('asks before publishing', (t) => t.includes('Publish the branch topic to origin?'));
-    await send('y', 3000);
-    snap('published');
-    expect('published', (t) => t.includes('published topic to origin'));
+    await until('asks before publishing', (t) => t.includes('Publish the branch topic to origin?'));
+    await send('y');
+    await until('published', (t) => t.includes('published topic to origin'));
     expect('the server has it', () => g(path.join(dir, 'server.git'), 'log', '-1', '--format=%s', 'topic') === 'second');
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
+  // F5: a program that reads a line and then fails, and the jump to its error.
+  async run() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide run '));
+    fs.writeFileSync(path.join(dir, 'app.js'), "process.stdin.once('data', (d) => {\n  if (String(d).trim() === 'bob') oops();\n});\nconsole.log('your name?');\n");
+    launch(['--no-server', dir], dir);
+    await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
+    await send('\x1bo', 400);
+    await type('app.js', 200);
+    await send(keys.enter, 500);
+    await send('\x1b[15~', 2000);
+    snap('F5');
+    await until('runs in its own terminal', (t) => /\[\d:app\.js\]/.test(t) && t.includes('your name?'));
+    await type('bob', 100);
+    await send(keys.enter, 2500);
+    snap('after the error');
+    await until('says it failed, and where F4 goes', (t) => t.includes('failed with code 1') && t.includes('F4 goes to app.js:2'));
+    await send('\x1bOS', 500);
+    snap('F4');
+    await until('F4 is on the line', (t) => t.includes('app.js:2   1 of') && /WINDOW \d/.test(t));
+    await send('\x1b[15~', 1500);
+    await until('F5 runs it again in the same terminal', (t) => /app\.js\]/.test(t) && !t.includes('3:') && !t.includes('app.js !'));
+    await send('\x1b[15;2~', 3000);
+    await until('Shift+F5 stops it', (t) => t.includes('stopped after'));
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

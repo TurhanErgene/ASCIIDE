@@ -8,6 +8,7 @@
 //   noShell   anywhere but a shell (the shell keeps the key)
 //   editor    a file window has the focus
 //   notEditor anything but a file window
+//   run       anywhere but a shell; the terminal F5 runs things in is fine
 //
 // A binding can also be two keys pressed one after the other, with a space
 // between them: "ctrl+k ctrl+c". Where such a pair applies, its first key
@@ -27,6 +28,9 @@ export const COMMANDS = {
   'focus.up': { label: 'Focus the area above', when: 'notEditor' },
   'focus.down': { label: 'Focus the area below', when: 'notEditor' },
   'file.quickOpen': { label: 'Open a file by name', when: 'noShell' },
+  'run.start': { label: 'Run or build the project, or the open file', when: 'run' },
+  'run.stop': { label: 'Stop what F5 started', when: 'run' },
+  'run.choose': { label: 'Choose what F5 runs', when: 'run' },
   'window.close': { label: 'Close the editor window', when: 'editor' },
   'editor.moveLineUp': { label: 'Move line(s) up', when: 'editor' },
   'editor.moveLineDown': { label: 'Move line(s) down', when: 'editor' },
@@ -81,6 +85,9 @@ export const DEFAULT_BINDINGS = {
   'ctrl+shift+l': ['editor.selectAllMatches'],
   'ctrl+f2': ['editor.selectAllMatches'], // the same, where Ctrl+Shift+L is sent as Ctrl+L
   'alt+/': ['editor.complete'],
+  f5: ['run.start'],
+  'shift+f5': ['run.stop'],
+  'ctrl+f5': ['run.choose'],
   f12: ['editor.definition'],
   'shift+f12': ['editor.back'],
   'ctrl+k ctrl+i': ['editor.hover'],

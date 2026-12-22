@@ -11,6 +11,8 @@ any server you can SSH into, with VS Code-like keys.
   line-editing keys
 - **Completion and errors** from language servers (Python, JS/TS, C/C++,
   Verilog), and word completion without one
+- **Run and build** with `F5`: the open file, npm scripts, make, cargo or go;
+  `F4` jumps to the errors
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
 - **Git:** changed files marked in the tree; diff, stage, commit, push,
@@ -85,6 +87,7 @@ command palette, where *Help: List all key bindings* has the full list.
 | `Alt+O` or `Ctrl+P` | open a file by name |
 | `Alt+F` | search in every file; `F4` goes to the next result |
 | `Alt+G` | git |
+| `F5` / `Shift+F5` | run or build / stop |
 | `Alt+P` or `F1` | command palette |
 | `Alt+D` / `Alt+Q` | detach / quit |
 | `Ctrl+B` / `Ctrl+J` | show or hide the sidebar / the terminal |
@@ -181,6 +184,22 @@ When you and the server both have new commits, `p` asks whether to merge or
 rebase. Asciide never force-pushes, and files with unsaved text stop a pull, a
 switch or a stash. Open windows follow what git changes on disk. If the server
 wants a login, run `git push` once in a terminal.
+
+## Run and build
+
+`F5` runs your project in a terminal of its own, after saving unsaved files. It
+finds npm scripts, make targets, Cargo, Go and CMake projects, and can run the
+open file itself (Python with the project's `.venv`, JavaScript, C, C++, Rust,
+shell, Verilog and more; the language's own tools must be installed). With
+several to choose from it asks once and remembers the answer for that folder.
+
+`Ctrl+F5` chooses again, or takes any command you type. `Shift+F5` stops the
+program. `F4` and `Shift+F4` step through the places in your files that the
+output names, such as compile errors and tracebacks. In a normal shell, `F5`
+goes to the shell.
+
+Your own command for a kind of file goes in the settings:
+`"run": { "py": "python3 -X dev {file}" }`.
 
 ## Definitions
 

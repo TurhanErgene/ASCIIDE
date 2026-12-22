@@ -2,7 +2,9 @@ import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import xterm from '@xterm/headless';
+import { shellCommand } from './run.js';
 import { paneColors } from './theme.js';
+import { truncate } from './width.js';
 
 // One embedded terminal: a real shell on a pseudo-terminal, whose output is
 // parsed by xterm.js (the emulator VS Code uses) into a cell grid we draw.
@@ -80,8 +82,11 @@ function cellStyle(c) {
 }
 
 export class TermSession {
-  constructor({ cols, rows, cwd, onUpdate, onExit }) {
-    const sh = defaultShell();
+  // With `run` ({ name, cmd, dir }) it holds that command instead of a shell.
+  constructor({ cols, rows, cwd, onUpdate, onExit, run = null }) {
+    const sh = run ? shellCommand(run.cmd) : defaultShell();
+    this.run = run;
+    this.onUpdate = onUpdate;
     this.shellName = path.basename(sh.file).replace(/\.exe$/i, '');
     this.title = '';
     this.cols = cols;
@@ -92,7 +97,7 @@ export class TermSession {
       name: 'xterm-256color',
       cols,
       rows,
-      cwd,
+      cwd: run?.dir || cwd,
       env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', ASCIIDE: '1' },
     });
     this.proc.onData((d) => this.term.write(d, onUpdate));
@@ -109,7 +114,50 @@ export class TermSession {
   }
 
   get label() {
+    if (this.run) return `${truncate(this.run.name, 24)}${this.exited ? (this.run.code === 0 ? ' ok' : ' !') : ''}`;
     return this.shellName;
+  }
+
+  // Add a line of our own below the output, then call `then`.
+  note(text, bad, then) {
+    this.term.write('', () => {
+      const nl = this.term.buffer.active.cursorX ? '\r\n' : '';
+      this.term.write(`\x1b[0m${nl}\x1b[${bad ? 31 : 2}m${text}\x1b[0m`, then);
+    });
+  }
+
+  // The output with wrapped lines joined.
+  allLines() {
+    const out = [];
+    for (let y = 0; y < this.lineCount; y++) {
+      if (this.isWrapped(y) && out.length) out[out.length - 1] += this.lineText(y);
+      else out.push(this.lineText(y));
+    }
+    return out;
+  }
+
+  // On Windows the library keeps a thread and a pipe for a program that ended
+  // by itself, until kill(). That also kills by process id, which may belong
+  // to another program by now: without an id it only closes the console.
+  release() {
+    const agent = this.proc._agent;
+    if (process.platform !== 'win32' || !agent || !('_innerPid' in agent)) return;
+    agent._innerPid = 0;
+    try {
+      this.proc.kill();
+    } catch {
+      /* already closed */
+    }
+  }
+
+  // Close the program; onExit still tells when it is gone.
+  end() {
+    if (this.exited) return;
+    try {
+      this.proc.kill();
+    } catch {
+      /* already gone */
+    }
   }
 
   get appCursor() {
@@ -226,6 +274,7 @@ export class TermSession {
   }
 
   dispose() {
+    if (this.exited) this.release();
     this.kill();
     this.term.dispose();
   }

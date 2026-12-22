@@ -19,6 +19,7 @@ import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitMarks, GitView, git, gitAsync } from './git.js';
 import * as gitops from './gitops.js';
+import * as runner from './runner.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
@@ -144,6 +145,16 @@ Definitions
   With a language server it finds them in every file; without one, in the
   open files ("def name", "function name", "class name", "name = ...").
   Ctrl+K Ctrl+I shows what the language server knows about the word.
+
+Run and build
+  F5             run the project or the open file, in a separate terminal.
+                 Unsaved files are saved first. With several things to run
+                 (npm scripts, make targets, cargo, go, the open file) it asks
+                 once and remembers the answer for the folder.
+  Shift+F5       stop it               Ctrl+F5   choose again, or type a command
+  F4 / Shift+F4  go to the next / previous place in your files that the output
+                 names, such as an error; after a search, in the results
+  In a shell F5 goes to the shell.
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
      then n      new terminal          then x    close terminal
@@ -285,6 +296,10 @@ export class App {
     this.textIn = null; // one-line input in the status bar
     this.search = null; // search-in-files view (kept, so F4 can step through results)
     this.searchOpen = false;
+    this.places = []; // what the output of a run (F5) points at, for F4
+    this.placeAt = -1;
+    this.lastRun = null;
+    this.stepIn = 'search'; // what F4 steps through: 'search' | 'run'
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
     this.hover = null; // { doc, cy, cx, lines } shown under the cursor
@@ -585,6 +600,7 @@ export class App {
     if (when === 'editor') return inEditor;
     if (when === 'notEditor') return !inEditor;
     if (when === 'noShell') return !this.inShell();
+    if (when === 'run') return !this.inShell() || !!this.curTerm().run;
     return true;
   }
 
@@ -618,6 +634,9 @@ export class App {
       case 'focus.up': return this.moveFocus('up');
       case 'focus.down': return this.moveFocus('down');
       case 'file.quickOpen': return this.quickOpen();
+      case 'run.start': return runner.start(this);
+      case 'run.stop': return runner.stop(this);
+      case 'run.choose': return runner.pick(this);
       case 'window.close': return this.closeWindow();
       case 'editor.moveLineUp': return ed((x) => x.moveLines(-1));
       case 'editor.moveLineDown': return ed((x) => x.moveLines(1));
@@ -747,12 +766,20 @@ export class App {
           return this.flash(`copied ${text.length} characters from terminal ${this.termIdx + 1}`);
         }
       }
+      if (t.run && k.name === 'f4' && !k.ctrl && !k.alt) {
+        this.stepIn = 'run';
+        return this.stepResult(k.shift ? -1 : 1);
+      }
       if (this.copy) return this.copyKey(k);
       if (k.name === 'paste') {
         t.scrollToBottom();
         return t.paste(k.text);
       }
       if (k.shift && !k.ctrl && !k.alt && (k.name === 'pageup' || k.name === 'pagedown')) return t.scroll(k.name === 'pageup' ? -1 : 1);
+      if (t.run && t.exited) {
+        if (k.name === 'enter' || k.name === 'escape') return this.focusEditor();
+        return this.flash('it has ended   F5 runs it again   Enter goes back to the editor');
+      }
       t.scrollToBottom();
       return t.send(encodeForPty(k, { appCursor: t.appCursor }));
     }
@@ -1316,7 +1343,7 @@ export class App {
     this.setFocus('terminal');
   }
 
-  newTerminal(slot = this.terms.findIndex((t) => !t)) {
+  newTerminal(slot = this.terms.findIndex((t) => !t), run = null) {
     if (slot < 0) return this.flash('! all 9 terminal slots are in use');
     this.panel = true;
     const { cols, rows } = this.termSize();
@@ -1325,11 +1352,12 @@ export class App {
         cols,
         rows,
         cwd: this.cwd,
+        run,
         onUpdate: () => this.requestRender(),
         onExit: (s, code) => this.onTermExit(s, code),
       });
     } catch (e) {
-      return this.flash(`! could not start a shell: ${e.message}`);
+      return this.flash(`! could not start ${run ? run.name : 'a shell'}: ${e.message}`);
     }
     this.termIdx = slot;
     this.setFocus('terminal');
@@ -1396,6 +1424,7 @@ export class App {
   onTermExit(s, code) {
     const i = this.terms.indexOf(s);
     if (i < 0) return;
+    if (s.run) return runner.finished(this, s, code);
     this.terms[i] = null;
     s.dispose();
     this.flash(`terminal ${i + 1} exited${code ? ` with code ${code}` : ''}`);
@@ -1742,6 +1771,7 @@ export class App {
       this.search.schedule(0);
     } else if (this.search.query && this.search.state !== 'searching') this.search.schedule(0); // files may have changed
     this.searchOpen = true;
+    this.stepIn = 'search';
   }
 
   // Open a search result with the match selected.
@@ -1759,6 +1789,7 @@ export class App {
   }
 
   stepResult(dir) {
+    if (this.stepIn === 'run') return runner.step(this, dir);
     if (!this.search?.results.length) return this.flash(`no search results - Alt+${this.key('search')} searches every file`);
     this.openResult(this.search.step(dir));
     this.flash(`result ${this.search.sel + 1} of ${this.search.results.length}   F4 next   Shift+F4 previous`);
@@ -2126,7 +2157,7 @@ export class App {
 
   askRestart() {
     if (!this.session?.restart) return this.flash('! Asciide runs without a session here (--no-server): quit and start it again');
-    const shells = this.terms.filter(Boolean).length;
+    const shells = this.terms.filter((t) => t && !t.exited).length;
     const what = shells ? `Programs in the ${shells === 1 ? 'shell' : `${shells} shells`} stop; f` : 'F';
     this.ask(`Restart Asciide? ${what}iles stay open, unsaved text too   y yes   n no`, (k) => {
       if (k.name === 'y') {
@@ -2195,7 +2226,7 @@ export class App {
 
   askQuit() {
     const dirty = this.wins.filter((d) => d?.dirty).length;
-    const shells = this.terms.filter(Boolean).length;
+    const shells = this.terms.filter((t) => t && !t.exited).length;
     const parts = [];
     if (dirty) parts.push(`${dirty} unsaved window${dirty > 1 ? 's' : ''}`);
     if (shells) parts.push(`${shells} shell${shells > 1 ? 's' : ''}`);
@@ -2246,6 +2277,9 @@ export class App {
       { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
+      { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
+      { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
+      { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },
       { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
@@ -2478,7 +2512,7 @@ export class App {
       [cs('explorer'), '', 'explorer', 'a new  r rename  d delete'],
       [cs('open'), '', 'open file', 'fuzzy search by name'],
       [cs('search'), '', 'search', 'in every file, F4 next result'],
-      [cs('git'), '', 'git', 'diff, stage, commit'],
+      [cs('git'), '', 'git', 'commit, push, branches'],
       [cs('palette'), '', 'commands', 'type to filter'],
       [cs('quit'), '', 'quit', ''],
     ];
@@ -2559,6 +2593,7 @@ export class App {
       if (!t) return '';
       if (this.copy?.byMouse) return 'copied   Esc or any key lets go of the selection';
       if (this.copy) return this.copy.status();
+      if (t.run && !t.scrolledBack) return `${t.exited ? 'ended' : 'running'}: ${t.run.cmd}`;
       return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
     }
     if (this.focus === 'explorer' && this.sideView === 'git') {
@@ -2586,8 +2621,9 @@ export class App {
     const sk = (w) => `${P}${k(w)}`;
     if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('p')} pull ${K('P')} push ${K('b')} branch  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
     if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
+    if (this.focus === 'terminal' && !this.copy && this.curTerm()?.run) return `${K('F5')} run again ${K('Shift+F5')} stop ${K('Ctrl+F5')} choose ${K('F4')} next error ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
-    if (this.focus === 'editor' && this.curDoc()) return `${K('Ctrl+S')} save ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
+    if (this.focus === 'editor' && this.curDoc()) return `${K('Ctrl+S')} save ${K('F5')} run ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
     return null;
   }
 

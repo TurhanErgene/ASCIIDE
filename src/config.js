@@ -22,6 +22,7 @@ export const DEFAULTS = {
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   format: {}, // file extension -> [command, ...args]; false turns formatting off
   formatOnSave: false,
+  run: {}, // file extension -> command line for F5; {file} is the file
   pwnls: null, // [command, ...args] of the secret scanner; null finds it, false = off
   updateCheck: true, // ask GitHub once a day whether a newer version is out
   scrollback: 5000,
@@ -89,6 +90,9 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // gets the text on stdin and prints the result; {file} is the file's path.
   // "format": { "py": ["black", "-q", "--stdin-filename", "{file}", "-"] },
   // "formatOnSave": true,
+
+  // F5 runs the open file or the project. Your own command for a kind of file:
+  // "run": { "py": "python3 -X dev {file}" },
 
   // With pwnls installed, files with secrets that git would commit are marked
   // in the tree, and a commit with one asks first. false turns that off, a
@@ -238,6 +242,11 @@ export function normalize(raw) {
       Object.values(raw.format).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')));
     if (ok) cfg.format = raw.format;
     else warn.push('"format" must be false, or like { "py": ["black", "-q", "-"] }');
+  }
+  if (raw.run !== undefined) {
+    const ok = raw.run && typeof raw.run === 'object' && !Array.isArray(raw.run) && Object.values(raw.run).every((v) => typeof v === 'string' && v.trim());
+    if (ok) cfg.run = raw.run;
+    else warn.push('"run" must be like { "py": "python3 {file}" }');
   }
   if (raw.pwnls != null) {
     if (raw.pwnls === false || (Array.isArray(raw.pwnls) && raw.pwnls.length && raw.pwnls.every((s) => typeof s === 'string'))) cfg.pwnls = raw.pwnls;
