@@ -48,6 +48,8 @@ export const COMMANDS = {
   'editor.complete': { label: 'Show completions', when: 'editor' },
   'editor.definition': { label: 'Go to definition', when: 'editor' },
   'editor.back': { label: 'Go back to where you jumped from', when: 'editor' },
+  'editor.references': { label: 'Find every use of the word', when: 'editor' },
+  'editor.rename': { label: 'Rename the word everywhere', when: 'editor' },
   'editor.hover': { label: 'Show information about the word under the cursor', when: 'editor' },
 };
 for (let i = 1; i <= 9; i++) COMMANDS[`window.goto${i}`] = { label: `Go to editor window ${i}`, when: 'any' };
@@ -90,6 +92,10 @@ export const DEFAULT_BINDINGS = {
   'ctrl+f5': ['run.choose'],
   f12: ['editor.definition'],
   'shift+f12': ['editor.back'],
+  'alt+shift+f12': ['editor.references'],
+  'ctrl+k ctrl+r': ['editor.references'],
+  'ctrl+k r': ['editor.references'],
+  f2: ['editor.rename'],
   'ctrl+k ctrl+i': ['editor.hover'],
   'ctrl+k i': ['editor.hover'],
   'ctrl+space': ['editor.complete'],

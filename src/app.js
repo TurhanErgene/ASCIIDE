@@ -20,11 +20,12 @@ import { CopyMode } from './copymode.js';
 import { GitMarks, GitView, git, gitAsync } from './git.js';
 import * as gitops from './gitops.js';
 import * as runner from './runner.js';
+import * as refs from './refs.js';
 import { DIFF_LANG } from './highlight.js';
 import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { DEFAULT_SERVERS, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId } from './lsp.js';
-import { listFiles, forgetFiles, gitBranch, setSkipped } from './files.js';
+import { listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
 import { formatterFor, mapCursor, runFormatter } from './format.js';
@@ -145,6 +146,12 @@ Definitions
   With a language server it finds them in every file; without one, in the
   open files ("def name", "function name", "class name", "name = ...").
   Ctrl+K Ctrl+I shows what the language server knows about the word.
+  Shift+Alt+F12 (or Ctrl+K R) lists every use of the word; Enter goes there,
+  F4 / Shift+F4 step through them. Without a language server it looks for the
+  same word as text.
+  F2 renames the word in every file: it lists the changes first, and Enter on
+  the top line makes them. Without a language server only in the open file.
+  F1 > "Undo the last rename" takes it back in all files.
 
 Run and build
   F5             run the project or the open file, in a separate terminal.
@@ -299,7 +306,9 @@ export class App {
     this.places = []; // what the output of a run (F5) points at, for F4
     this.placeAt = -1;
     this.lastRun = null;
-    this.stepIn = 'search'; // what F4 steps through: 'search' | 'run'
+    this.stepIn = 'search'; // what F4 steps through: 'search' | 'run' | 'refs'
+    this.refs = null; // { word, list, at } of the last "find every use"
+    this.renamed = null; // the last rename, to undo it
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
     this.hover = null; // { doc, cy, cx, lines } shown under the cursor
@@ -656,6 +665,8 @@ export class App {
       case 'editor.complete': return this.complete(d, true);
       case 'editor.definition': return this.gotoDefinition(d);
       case 'editor.back': return this.jumpBack();
+      case 'editor.references': return refs.find(this, d);
+      case 'editor.rename': return refs.rename(this, d);
       case 'editor.hover': return this.showHover(d);
     }
   }
@@ -1216,7 +1227,7 @@ export class App {
     if (loc.doc) this.selectWindow(this.wins.indexOf(loc.doc));
     else this.openFile(loc.file);
     const d = this.curDoc();
-    if (!d || (loc.doc ? d !== loc.doc : d.file !== loc.file)) return;
+    if (!d || (loc.doc ? d !== loc.doc : !sameFile(d.file, loc.file))) return;
     const y = Math.max(0, Math.min(loc.line, d.lines.length - 1));
     d.anchor = null;
     d.extra = [];
@@ -1521,7 +1532,7 @@ export class App {
   }
 
   openFile(p) {
-    const have = this.wins.findIndex((d) => d && d.file === p);
+    const have = this.wins.findIndex((d) => sameFile(d?.file, p));
     if (have >= 0) return this.selectWindow(have);
     let doc;
     try {
@@ -1779,7 +1790,7 @@ export class App {
     if (!r) return;
     this.openFile(r.file);
     const d = this.curDoc();
-    if (d?.file !== r.file) return;
+    if (!sameFile(d?.file, r.file)) return;
     const y = Math.min(r.line - 1, d.lines.length - 1);
     d.anchor = { cy: y, cx: Math.min(r.col, d.lines[y].length) };
     d.cy = y;
@@ -1790,6 +1801,7 @@ export class App {
 
   stepResult(dir) {
     if (this.stepIn === 'run') return runner.step(this, dir);
+    if (this.stepIn === 'refs') return refs.step(this, dir);
     if (!this.search?.results.length) return this.flash(`no search results - Alt+${this.key('search')} searches every file`);
     this.openResult(this.search.step(dir));
     this.flash(`result ${this.search.sel + 1} of ${this.search.results.length}   F4 next   Shift+F4 previous`);
@@ -2277,6 +2289,9 @@ export class App {
       { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
+      { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
+      { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
+      { label: 'Edit: Undo the last rename', keys: '', run: () => refs.undo(this) },
       { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
       { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
       { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },

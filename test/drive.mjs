@@ -49,7 +49,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'gitops', 'run'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -554,6 +554,38 @@ const scenarios = {
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true });
+  },
+
+  // Every use of a function and a rename; with pyright where it is installed.
+  async refs() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-refs-'));
+    fs.writeFileSync(path.join(dir, 'a.py'), 'from b import greet\n\ngreet("you")\n# greet everyone\n');
+    fs.writeFileSync(path.join(dir, 'b.py'), 'def greet(name):\n    print("hi", name)\n\n\ngreet("me")\n');
+    launch(['--no-server', path.join(dir, 'b.py')], dir);
+    await until('started', (t) => /1:b\.py/.test(t));
+    await sleep(3000);
+    await send(keys.right.repeat(5), 300);
+    await send('\x0b', 200);
+    await send('r', 300);
+    await until('lists the uses in both files', (t) => t.includes('USES OF greet') && t.includes('a.py:3  greet("you")') && t.includes('b.py:5'), 40000);
+    const server = !screen().join('\n').includes('as text');
+    snap(`uses ${server ? 'from pyright' : 'as text'}`);
+    if (server) expect('the comment is not a use', (t) => !t.includes('# greet everyone'));
+    await send(keys.esc, 400);
+    await send('\x1bOQ', 400);
+    await send('\x15', 100);
+    await type('welcome', 200);
+    await send(keys.enter, 500);
+    await until('shows the changes first', (t) => t.includes('RENAME greet') && t.includes('b.py:5  welcome("me")'), 40000);
+    snap('rename');
+    expect('nothing is written yet', () => !fs.readFileSync(path.join(dir, 'b.py'), 'utf8').includes('welcome'));
+    await send(keys.enter, 500);
+    await until('says what it did', (t) => t.includes(`renamed greet to welcome in ${server ? '2 files' : '1 file'}`));
+    expect('the open file is saved', () => fs.readFileSync(path.join(dir, 'b.py'), 'utf8').startsWith('def welcome(name)'));
+    if (server) expect('and the closed one, but not its comment', () => fs.readFileSync(path.join(dir, 'a.py'), 'utf8') === 'from b import welcome\n\nwelcome("you")\n# greet everyone\n');
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   },
 
   // The git view against a server in a folder: branch, commit, push, stash.

@@ -29,13 +29,14 @@ export class Palette {
   // onPick(item) is called as the marked item changes and onCancel() on Esc,
   // for lists that show a preview; `current` is the item to start on, and
   // `width` makes a narrow list at the right edge, to leave the rest in view.
-  constructor(items, { title = 'COMMANDS', note = '', boost = null, width = 0, current = null, onPick = null, onCancel = null } = {}) {
+  constructor(items, { title = 'COMMANDS', note = '', boost = null, width = 0, wide = false, current = null, onPick = null, onCancel = null } = {}) {
     this.all = items;
     this.title = title;
     this.note = note;
     this.boost = boost; // optional (item, q) => extra score
     this.q = '';
     this.width = width;
+    this.wide = wide; // use most of the screen, for lines of code
     this.onPick = onPick;
     this.onCancel = onCancel;
     this.sel = Math.max(0, items.indexOf(current));
@@ -106,7 +107,7 @@ export class Palette {
   render(scr) {
     const W = scr.cols;
     const H = scr.rows;
-    const w = Math.min(this.width || 76, W - 4);
+    const w = Math.min(this.width || (this.wide ? 130 : 76), W - 4);
     const listH = Math.max(1, Math.min(this.items.length || 1, H - 8, 14));
     const h = listH + 4;
     const x = this.width ? W - w - 2 : Math.floor((W - w) / 2);

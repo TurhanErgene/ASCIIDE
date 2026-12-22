@@ -15,6 +15,8 @@ any server you can SSH into, with VS Code-like keys.
   `F4` jumps to the errors
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
+- **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
+  file with `F2`
 - **Git:** changed files marked in the tree; diff, stage, commit, push,
   pull, branches and stashes in the sidebar
 - **Search** in every file, and open any file by typing part of its name
@@ -208,6 +210,16 @@ back. With a language server it searches the whole project; without one, the
 open files (`def name`, `function name`, `class name`, `name = ...`).
 `Ctrl+K Ctrl+I` shows what the language server knows about the word, such as
 its type and documentation; any key closes it.
+
+`Shift+Alt+F12`, or `Ctrl+K` then `R`, lists every use of the word. `Enter` goes
+to one, `F4` and `Shift+F4` step through them. Without a language server it
+looks for the same word as text.
+
+`F2` renames the word in every file of the folder. It lists the changed lines
+first and changes nothing until you press `Enter` on the top line. Files with
+unsaved text stay unsaved. *Undo the last rename* in the `F1` menu takes it back
+in all files at once. Without a language server it changes only the open file.
+
 ## Formatting
 
 `Shift+Alt+F` formats the file, with the tool its language usually has and your

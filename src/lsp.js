@@ -1,6 +1,7 @@
 // A small Language Server Protocol client: the same completion and error
 // engines VS Code uses (pyright or pylsp for Python, and others), spoken to
-// over stdin/stdout. Only what Asciide shows: completions and diagnostics.
+// over stdin/stdout. Only what Asciide uses: completions, diagnostics, definitions,
+// references and renames.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -73,7 +74,8 @@ export function frameReader(onMessage) {
 export const uriOf = (file) => pathToFileURL(file).href;
 export const fileOf = (uri) => {
   try {
-    return fileURLToPath(uri);
+    // servers write the drive as c%3A, everything else here as C:
+    return fileURLToPath(uri).replace(/^[a-z]:/, (d) => d.toUpperCase());
   } catch {
     return null;
   }
@@ -154,9 +156,11 @@ export class LspClient {
           completion: { completionItem: { snippetSupport: false, documentationFormat: ['plaintext'] } },
           publishDiagnostics: {},
           definition: {},
+          references: {},
+          rename: {},
           hover: { contentFormat: ['plaintext', 'markdown'] },
         },
-        workspace: { workspaceFolders: true, configuration: true },
+        workspace: { workspaceFolders: true, configuration: true, workspaceEdit: { documentChanges: true } },
       },
     }, true).then(() => {
       this.ready = true;
@@ -246,6 +250,38 @@ export class LspClient {
 
   saved(doc) {
     if (doc.file && this.docs.has(uriOf(doc.file))) this.notify('textDocument/didSave', { textDocument: { uri: uriOf(doc.file) } });
+  }
+
+  // The document's window is gone: the file on disk counts again.
+  close(uri) {
+    if (this.docs.delete(uri)) this.notify('textDocument/didClose', { textDocument: { uri } });
+  }
+
+  // Files written behind the server's back.
+  changed(files) {
+    if (files.length) this.notify('workspace/didChangeWatchedFiles', { changes: files.map((f) => ({ uri: uriOf(f), type: 2 })) });
+  }
+
+  // Every use of the symbol, its definition included: [{ file, line, col, len }].
+  async references(doc, line, cx) {
+    const r = await this.request('textDocument/references', {
+      textDocument: { uri: uriOf(doc.file) },
+      position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
+      context: { includeDeclaration: true },
+    }, false, 30000);
+    return (r || []).map((l) => {
+      const { start, end } = l.range;
+      return { file: fileOf(l.uri), line: start.line, col: start.character, len: end.line === start.line ? end.character - start.character : 0 };
+    }).filter((l) => l.file);
+  }
+
+  // The edits that rename the symbol: a WorkspaceEdit, or null.
+  rename(doc, line, cx, newName) {
+    return this.request('textDocument/rename', {
+      textDocument: { uri: uriOf(doc.file) },
+      position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
+      newName,
+    }, false, 30000);
   }
 
   // Where the symbol under the cursor is defined: { file, line, col } or null.
