@@ -164,11 +164,12 @@ test('a repository of another user: asks, adds it to the trusted ones, goes on',
   const w = world();
   w.put('a.txt', 'one\n');
   w.commit('first');
-  // Git can be told to see another owner; its settings go to a file of ours.
+  // Git can be told to see another owner; its settings go to a file of ours,
+  // and the system's are left out: they may trust every folder.
   const conf = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitcfg-')), 'config');
   fs.writeFileSync(conf, '');
   const { ENV } = await import('../src/git.js');
-  Object.assign(ENV, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_GLOBAL: conf });
+  Object.assign(ENV, { GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', GIT_CONFIG_GLOBAL: conf, GIT_CONFIG_NOSYSTEM: '1' });
   try {
     w.open('a.txt');
     w.press('\x0b', 'b');
@@ -191,6 +192,7 @@ test('a repository of another user: asks, adds it to the trusted ones, goes on',
   } finally {
     delete ENV.GIT_TEST_ASSUME_DIFFERENT_OWNER;
     delete ENV.GIT_CONFIG_GLOBAL;
+    delete ENV.GIT_CONFIG_NOSYSTEM;
   }
 });
 
