@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -337,6 +337,46 @@ const scenarios = {
       await send('y', 1500);
     }
     expect('quitting still works', () => exited && exited.exitCode === 0);
+  },
+
+  async conflicts() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-conflicts-'));
+    const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8', stdio: 'pipe' }).trim();
+    const commit = (first, last, msg) => {
+      fs.writeFileSync(path.join(dir, 'menu.txt'), `${first}\nrice\nbread\nsalad\nbeans\nfish\n${last}\n`);
+      g('add', '-A');
+      g('commit', '-q', '-m', msg);
+    };
+    g('init', '-q', '-b', 'main');
+    for (const c of [['user.name', 't'], ['user.email', 't@example.invalid'], ['commit.gpgsign', 'false']]) g('config', ...c);
+    commit('soup', 'tea', 'first');
+    g('checkout', '-q', '-b', 'side');
+    commit('tomato soup', 'mint tea', 'theirs');
+    g('checkout', '-q', 'main');
+    commit('lentil soup', 'black tea', 'mine');
+    try {
+      g('merge', 'side');
+    } catch {
+      /* the conflict */
+    }
+    launch(['--no-server', dir], dir);
+    await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
+    await send('\x1bg', 800);
+    await until('conflicts have their own list', (t) => t.includes('CONFLICTS (1)') && t.includes('Enter solve'));
+    await send(keys.enter, 800);
+    snap('a conflict');
+    expect('it asks about the first one', (t) => t.includes('Conflict 1 of 2: keep   m mine (HEAD)   t theirs (side)'));
+    await send('m', 400);
+    await send('b', 400);
+    await until('both are solved', (t) => t.includes('No conflicts left in menu.txt') && !t.includes('<<<<<<<'));
+    await send('y', 800);
+    await until('it says how to go on', (t) => t.includes('none left: c commits the merge'));
+    await send('c', 400);
+    await send(keys.enter, 1500);
+    expect('the merge is committed', () => g('log', '-1', '--format=%P').split(' ').length === 2 && g('show', 'HEAD:menu.txt').replace(/\r/g, '') === 'lentil soup\nrice\nbread\nsalad\nbeans\nfish\nblack tea\nmint tea');
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async replace() {

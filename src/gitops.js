@@ -113,6 +113,7 @@ async function job(app, busy, work, files = false) {
   app.branch.at = 0;
   staleBlame(app);
   app.explorer.marks.poll(true);
+  if (g.st?.changes.some((e) => e.code === 'U')) g.sel = 0; // conflicts come first
   if (files) {
     app.explorer.refresh();
     forgetFiles();
@@ -204,7 +205,7 @@ function join(app, rebase) {
     const r = await gitAsync(root, rebase ? ['rebase', '@{u}'] : ['merge', '--no-edit', '@{u}'], SLOW);
     if (r.ok) return rebase ? 'rebased your commits on top; P pushes them' : 'merged; P pushes it';
     if (!/^CONFLICT/m.test(`${r.out}\n${r.err}`)) return `! ${gitError(r.err || r.out)}`;
-    if (!rebase) return '! both sides changed the same lines: fix the files marked U, stage them, commit (F1 > Abort merge undoes it)';
+    if (!rebase) return '! both sides changed the same lines: Enter on a file marked U goes through them (F1 > Abort merge undoes it)';
     const undo = await gitAsync(root, ['rebase', '--abort'], SLOW);
     return undo.ok ? '! the rebase hit a conflict and was undone: merge instead (p, then m)' : `! the rebase stopped on a conflict: ${gitError(undo.err)}`;
   }, true);
@@ -345,7 +346,7 @@ function unstash(app, i, hash) {
     if (clash) return `! not brought back, ${clash} is in the way: commit it, or stash it with z`;
     const r = await gitAsync(root, ['stash', 'pop', '-q', ref], SLOW);
     if (r.ok) return 'the stash is back';
-    if (/^CONFLICT/m.test(`${r.out}\n${r.err}`)) return '! back, but some lines conflict: fix the files marked U. The stash is kept too';
+    if (/^CONFLICT/m.test(`${r.out}\n${r.err}`)) return '! back, but some lines conflict: Enter on a file marked U goes through them. The stash is kept too';
     return `! not brought back, the stash is kept: ${gitError(r.err || r.out)}`;
   }, true);
 }

@@ -62,11 +62,11 @@ test('a taken key says what it takes; two keys in a row', () => {
   assert.match(w.ask(), /^Ctrl\+K starts \d+ two-key shortcuts: press the second key/);
   w.press(ENTER);
   assert.ok(w.app.prompt, 'not usable alone');
-  w.press('m');
-  assert.match(w.ask(), /^Ctrl\+K M {3}Enter/);
+  w.press('y');
+  assert.match(w.ask(), /^Ctrl\+K Y {3}Enter/);
   w.press(ENTER);
   done(w);
-  w.press(CTRLK, 'm');
+  w.press(CTRLK, 'y');
   assert.equal(w.d.lines[0], 'line2');
 });
 

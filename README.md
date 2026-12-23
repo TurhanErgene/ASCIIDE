@@ -206,7 +206,7 @@ and errors appear too:
 
 | Key | |
 |---|---|
-| `Enter` | show the diff |
+| `Enter` | show the diff, or go through the conflicts of a file marked `U` |
 | `Space`, `S` / `U` | stage or unstage the file, or all of them |
 | `c` | commit what is staged |
 | `p` / `P` / `f` | pull / push / fetch |
@@ -218,6 +218,13 @@ When you and the server both have new commits, `p` asks whether to merge or
 rebase. Asciide never force-pushes, and files with unsaved text stop a pull, a
 switch or a stash. Open windows follow what git changes on disk. If the server
 wants a login, run `git push` once in a terminal.
+
+**Merge conflicts:** when both sides changed the same lines, the files are listed
+under *CONFLICTS*. `Enter` opens one and asks at each conflict: `m` keeps your
+version, `t` theirs, `b` both, `n` and `p` go to the next and previous one, `Esc`
+lets you edit by hand (`Ctrl+K` then `M` goes on). `Ctrl+Z` takes a choice back.
+After the last one Asciide saves the file and marks it resolved, if you say yes;
+`c` then commits the merge. *Abort merge* in the `F1` menu undoes all of it.
 
 In a history, type to filter by message, author or commit number, and `Enter`
 shows what the commit changed. In the editor, `Ctrl+K` then `H` lists the

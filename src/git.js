@@ -83,7 +83,7 @@ export function parseStatus(raw) {
     }
     if (X === '!') continue;
     if (X === 'U' || Y === 'U' || (X === Y && (X === 'A' || X === 'D'))) {
-      res.changes.push({ code: 'U', path: file, staged: false }); // a conflict, until it is staged
+      res.changes.push({ code: 'U', xy: X + Y, path: file, staged: false }); // a conflict, until it is staged
       continue;
     }
     if (X !== ' ') res.staged.push({ code: X, path: file, orig, staged: true });
@@ -93,6 +93,7 @@ export function parseStatus(raw) {
 }
 
 const codeStyles = () => ({ M: T.key, T: T.key, A: T.diffAdd, D: T.diffDel, R: T.dir, C: T.dir, U: T.error, '?': T.diffAdd, '*': T.key });
+const clash = (e) => e.code === 'U';
 const markKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
 
 // Git marks for the file tree: a letter per changed file, '*' on folders
@@ -225,7 +226,9 @@ export class GitView {
   }
 
   files() {
-    return this.st ? [...this.st.staged, ...this.st.changes] : [];
+    if (!this.st) return [];
+    const { staged, changes } = this.st;
+    return [...changes.filter(clash), ...staged, ...changes.filter((e) => !clash(e))];
   }
 
   get selected() {
@@ -320,7 +323,7 @@ export class GitView {
     line(`${s.branch}${track}`, T.dir);
     if (this.busy) line(this.busy, T.key);
     y++;
-    const hints = ['Enter diff  c commit', 'Space stage/unstage', 'S/U all   o open'];
+    const hints = [this.selected?.code === 'U' ? 'Enter solve conflict' : 'Enter diff  c commit', 'Space stage/unstage', 'S/U all   o open'];
     if (r.h >= 16) hints.push('p pull P push f fetch', 'b branch  z/Z stash', 'l history h of file');
     const hintRows = r.h >= 12 ? hints.length + 1 : 0;
     const listTop = y;
@@ -332,8 +335,9 @@ export class GitView {
       rows.push({ header: `${title} (${list.length})` });
       for (const e of list) rows.push({ e });
     };
+    section('CONFLICTS', s.changes.filter(clash));
     section('STAGED', s.staged);
-    section('CHANGES', s.changes);
+    section('CHANGES', s.changes.filter((e) => !clash(e)));
     if (!rows.length) rows.push({ header: 'nothing to commit - clean' });
     const files = this.files();
     const selRow = rows.findIndex((x) => x.e && x.e === files[this.sel]);

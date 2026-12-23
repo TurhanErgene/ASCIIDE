@@ -18,6 +18,7 @@ import { LineInput } from './lineinput.js';
 import { SearchView } from './search.js';
 import { CopyMode } from './copymode.js';
 import { GitMarks, GitView, git, gitAsync } from './git.js';
+import * as conflicts from './conflicts.js';
 import * as gitops from './gitops.js';
 import * as runner from './runner.js';
 import * as refs from './refs.js';
@@ -217,6 +218,10 @@ Git ({git})
   f              fetch: look for news  b          switch branch, or make one
   z              stash the changes     Z          bring a stash back
   l              history: all commits  h          history of the selected file
+  Conflicts come first in the list. Enter goes through them in the file: m keeps
+  yours, t theirs, b both, n / p next and previous, Ctrl+Z takes a choice back.
+  Then it saves the file and marks it resolved; c commits the merge. In the
+  editor Ctrl+K M does the same. < and > next to the text show the two versions.
   When you and the server both have new commits, p asks: merge or rebase.
   Nothing is ever force-pushed. Files with unsaved text stop a pull, a switch
   and a stash. A login git needs has to be given once in a terminal.
@@ -764,6 +769,7 @@ export class App {
       case 'search.replace': return this.openSearch(true);
       case 'editor.references': return refs.find(this, d);
       case 'editor.rename': return refs.rename(this, d);
+      case 'merge.solve': return conflicts.walk(this, d);
       case 'git.blame': return void history.toggleBlame(this, d);
       case 'git.lineCommit': return void history.lineCommit(this, d);
       case 'git.fileHistory': return void history.fileLog(this, d.file);
@@ -2158,11 +2164,11 @@ export class App {
       this.flash(res.ok ? ok : `! ${res.err.split('\n')[0] || 'git failed'}`);
     };
     switch (r.action) {
-      case 'diff': return this.showDiff(was);
+      case 'diff': return was.code === 'U' ? conflicts.open(this, was) : this.showDiff(was);
       case 'open': return this.openFile(g.abs(was));
-      case 'stage': return after(g.stage(was), `staged ${was.path}`);
+      case 'stage': return conflicts.askStage(this, [was], () => after(g.stage(was), `staged ${was.path}`));
       case 'unstage': return after(g.unstage(was), `unstaged ${was.path}`);
-      case 'stageAll': return after(git(g.root, ['add', '-A']), 'staged everything');
+      case 'stageAll': return conflicts.askStage(this, before, () => after(git(g.root, ['add', '-A']), 'staged everything'));
       case 'unstageAll': {
         let res = git(g.root, ['reset', '-q']);
         if (!res.ok) res = git(g.root, ['rm', '-r', '--cached', '-q', '.']);
@@ -2286,11 +2292,14 @@ export class App {
     g.refresh();
     if (!g.root) return this.flash('! not a git repository');
     const clash = g.st?.changes.find((e) => e.code === 'U');
-    if (clash) return this.flash(`! ${clash.path} still has a conflict: fix it, then stage it with s`);
-    if (!g.st?.staged.length) return this.flash('! nothing staged - Space or s stages a file, S stages everything');
+    if (clash) return this.flash(`! ${clash.path} still has a conflict: Enter on it goes through them`);
+    const merge = conflicts.mergeMessage(g.root);
+    // keeping your side everywhere leaves nothing staged, and still ends a merge
+    if (!g.st?.staged.length && merge === null) return this.flash('! nothing staged - Space or s stages a file, S stages everything');
     const n = g.st.staged.length;
     this.askText({
       label: 'commit message',
+      value: merge || '',
       hint: `${n} staged file${n === 1 ? '' : 's'}   Enter commit   Esc cancel`,
       onSubmit: async (msg) => {
         if (!msg.trim()) return this.flash('! empty message - nothing committed');
@@ -2468,7 +2477,8 @@ export class App {
       { label: 'View: Explorer', keys: `${P}${this.key('explorer')}`, run: () => this.toggleExplorer() },
       { label: 'Git: Changes (status, diff, stage)', keys: `${P}${this.key('git')}`, run: () => this.toggleGit() },
       { label: 'Git: Commit staged files', keys: 'c (git)', run: () => this.gitCommit() },
-      { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && git(this.git.root, ['add', '-A']), this.git.refresh()) },
+      { label: 'Git: Stage everything', keys: 'S (git)', run: () => (this.git.refresh(), this.git.root && conflicts.askStage(this, this.git.files(), () => (git(this.git.root, ['add', '-A']), this.git.refresh()))) },
+      { label: 'Git: Go through the merge conflicts in this file', keys: 'Ctrl+K M', run: () => (this.curDoc() ? conflicts.walk(this, (this.focusEditor(), this.curDoc())) : this.flash('no file is open')) },
       { label: 'Git: Push', keys: 'P (git)', run: () => this.gitDo('push') },
       { label: 'Git: Pull', keys: 'p (git)', run: () => this.gitDo('pull') },
       { label: 'Git: Fetch', keys: 'f (git)', run: () => this.gitDo('fetch') },
@@ -2820,7 +2830,7 @@ export class App {
     if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy && this.curTerm()?.run) return `${K('F5')} run again ${K('Shift+F5')} stop ${K('Ctrl+F5')} choose ${K('F4')} next error ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
-    if (this.focus === 'editor' && this.curDoc()) return `${K('Ctrl+S')} save ${K('F5')} run ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
+    if (this.focus === 'editor' && this.curDoc()) return `${conflicts.conflictsOf(this.curDoc()).length ? `${K('Ctrl+K M')} solve conflicts ` : ''}${K('Ctrl+S')} save ${K('F5')} run ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
     return null;
   }
 

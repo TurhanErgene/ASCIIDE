@@ -3,6 +3,7 @@ import path from 'node:path';
 import { T } from './theme.js';
 import { charWidth, strWidth, truncate } from './width.js';
 import { detectLang, tokenize } from './highlight.js';
+import { conflictsOf, partOf } from './conflicts.js';
 import { finder } from './match.js';
 
 // A plain-text editing window: cursor, selection, scrolling, auto-indent,
@@ -892,6 +893,7 @@ export class Doc {
       return before(c.anchor, c) ? { a: c.anchor, b: c } : { a: c, b: c.anchor };
     };
     const sel = this.cursors().map(range).filter(Boolean);
+    const clashes = conflictsOf(this);
     for (let i = 0; i < r.h; i++) {
       const ln = this.top + i;
       const y = r.y + i;
@@ -900,12 +902,16 @@ export class Doc {
         continue;
       }
       const dg = this.diags.get(ln);
+      const part = clashes.length ? partOf(clashes, ln) : null;
       const gst = ln === this.cy ? T.gutterCur : T.gutter;
       if (bw) this.drawBlame(scr, r.x, y, ln);
       scr.text(r.x + bw, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
       if (dg) scr.text(r.x + bw + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
-      else scr.text(r.x + bw + digits + 2, y, '| ', gst);
-      this.drawLine(scr, r.x + gw, y, ln, tw, sel);
+      else {
+        const [mark, st] = { upper: ['< ', T.diffAdd], lower: ['> ', T.dir], base: [': ', T.dim], mark: ['# ', T.error] }[part] || ['| ', gst];
+        scr.text(r.x + bw + digits + 2, y, mark, st);
+      }
+      this.drawLine(scr, r.x + gw, y, ln, tw, sel, part === 'mark' ? T.error : null);
     }
     // The terminal shows one cursor; draw the others. Not at a selection: the
     // block would look like one more selected character.
@@ -920,7 +926,7 @@ export class Doc {
     return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + this.cy - this.top } : null;
   }
 
-  drawLine(scr, x, y, ln, tw, sel) {
+  drawLine(scr, x, y, ln, tw, sel, plain = null) {
     const line = this.lines[ln];
     const styles = this.lineStyles(ln);
     const dg = this.diags.get(ln);
@@ -936,7 +942,7 @@ export class Doc {
       const ch = String.fromCodePoint(cp);
       const w = cpWidth(cp, v);
       if (v >= L + tw) break;
-      let st = inSel(i) ? T.selText : hits.length && inHit(i) ? T.match : styles ? styles[i] : '';
+      let st = inSel(i) ? T.selText : hits.length && inHit(i) ? T.match : plain ?? (styles ? styles[i] : '');
       if (dg && dg.sev <= 2 && i >= dg.from && i < Math.max(dg.to, dg.from + 1)) st = st ? `${st};4` : '4';
       if (cp === 9) {
         if (st === T.selText) for (let q = 0; q < w; q++) if (v + q >= L && v + q < L + tw) scr.set(x + v + q - L, y, ' ', st);
