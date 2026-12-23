@@ -2,7 +2,7 @@
 // ones reach it unchanged, which arrive as something else, and which never
 // arrive (taken by the terminal app, or not sent at all). Run it in a new
 // terminal app before relying on Asciide there.
-import { createInputParser, keyLabel, OPTION_SIGNS, optionSetting } from './input.js';
+import { createInputParser, keyLabel, isOptionSign, optionSetting } from './input.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
 const is = (name, { ctrl = false, alt = false, shift = false } = {}) => (k) =>
@@ -101,7 +101,7 @@ export class KeyTest {
     else if (k.name === 'q' && !k.ctrl && !k.alt) return (this.i = this.steps.length), true;
     else {
       // A slip of the finger or a changed key: only the person knows, so stay.
-      this.wrong = { got: describe(k), sign: OPTION_SIGNS.has(k.ch) && !k.ctrl && !k.alt && label.includes('Alt+') };
+      this.wrong = { got: describe(k), sign: isOptionSign(k.ch) && !k.ctrl && !k.alt && label.includes('Alt+') };
       return false;
     }
     this.wrong = null;
@@ -134,9 +134,9 @@ export class KeyTest {
       out.push(`           (${use})`);
       out.push('');
       if (this.wrong?.sign) {
-        out.push(`   Option typed ${this.wrong.got}: your terminal does not send Option as Alt yet. Switch it on:`);
+        out.push(`   Option typed ${this.wrong.got}: your terminal does not send Option as Alt. To switch that on:`);
         out.push(`   ${optionSetting()}`);
-        out.push(`   Then press ${label} again, or Enter to go on without it.`);
+        out.push(`   Or leave it: Ctrl+K, then the letter, does the same in Asciide. Enter goes on.`);
       } else if (this.wrong) {
         out.push(`   That arrived as ${this.wrong.got}, not ${label}. Pressed another key? Try again.`);
         out.push(`   If you did press ${label}, press Enter: your terminal changes it.`);

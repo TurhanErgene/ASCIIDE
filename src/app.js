@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Screen } from './screen.js';
-import { createInputParser, encodeForPty, keyLabel, OPTION_SIGNS, optionSetting } from './input.js';
+import { createInputParser, encodeForPty, isOptionSign, keyLabel, optionSetting } from './input.js';
 import { T, hasTruecolor, setColors } from './theme.js';
 import { THEMES } from './themes.js';
 import { box, inner, tabs } from './ui.js';
@@ -198,6 +198,8 @@ Claude Code
   {detach}              detach: leave everything running, come back with "acd"
   {quit}              quit ({quit} again or y to confirm)
   Esc            cancel a pending {terminal} / {window}
+  Ctrl+K and then the letter does the same as Alt with it, outside a shell and
+  except for O (Ctrl+O): Ctrl+K W 2 goes to window 2. Nothing to set on a Mac.
 
 Explorer
   Up/Down j/k    move                  Right/l   expand / open
@@ -270,7 +272,10 @@ Settings
   shell) previews each theme as you move; Enter keeps it, Esc goes back.
 
 On a Mac
-  Alt is the Option key. If Option+T types a sign, tell your terminal once:
+  Alt is the Option key. If Option+T types a sign, press Ctrl+K and then the
+  letter instead (in a shell: Ctrl+T for terminals, F1 for the rest). Or make
+  Option work as Alt; it then no longer types signs, such as @ or [ on some
+  keyboards:
   Terminal: Settings > Profiles > Keyboard > Use Option as Meta key.
   iTerm2: Settings > Profiles > Keys > Left Option key: Esc+.
   F1 to F12 need fn on most MacBooks.
@@ -643,9 +648,10 @@ export class App {
 
   // Said once: Option+T that types a sign leaves a new Mac user with no keys.
   optionHint(k) {
-    if (this.toldOption || !OPTION_SIGNS.has(k.ch) || k.ctrl || k.alt) return;
+    const typing = this.textIn || this.searchOpen || this.palette || this.focus === 'terminal' || this.focus === 'editor' && this.curDoc();
+    if (this.toldOption || k.ctrl || k.alt || !isOptionSign(k.ch, typing)) return;
     this.toldOption = true;
-    this.flash(`Option should work as Alt here: ${optionSetting()}`, 15000);
+    this.flash(`Option types signs here: press Ctrl+K, then the letter. Or make it Alt: ${optionSetting()}`, 15000);
   }
 
   // VS Code's keys, where they get through a terminal. Ctrl+B and Ctrl+J work
@@ -680,12 +686,21 @@ export class App {
     const cmds = lookupSecond(this.bindings, first, k);
     const name = cmds?.find((c) => this.bindingApplies(COMMANDS[c].when));
     if (name) return this.runCommand(name);
+    const what = !cmds && this.afterCtrlK(first).find((w) => !k.ctrl && !k.alt && this.key(w).toLowerCase() === k.name);
+    if (what) return this.onPrefix({ what });
     if (cmds?.some((c) => COMMANDS[c].when === 'editor')) {
       const what = COMMANDS[cmds[0]].label;
       return this.flash(`${bindingLabel(first)} then ${keyLabel(k)} works in a file: ${this.curDoc() ? 'go to the editor' : `open one with Alt+${this.key('open')}`} first   (${what[0].toLowerCase()}${what.slice(1)})`, 6000);
     }
     if (k.name === 'escape') return;
     this.flash(`${bindingLabel(first)} then ${keyLabel(k)}: nothing bound to that`);
+  }
+
+  // Ctrl+K then a letter does what Alt with that letter does, for keyboards
+  // whose Alt (Option on a Mac) types signs. Key bindings come first.
+  afterCtrlK(first) {
+    if (first !== 'ctrl+k') return [];
+    return Object.entries(this.prefix).filter(([l]) => !this.bindings.has(`ctrl+k ${l}`)).map(([, what]) => what);
   }
 
   applies(cmds) {
@@ -2717,7 +2732,7 @@ export class App {
       [cs('quit'), '', 'quit', ''],
     ];
     if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "acd" brings it back']);
-    const footer = 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
+    const footer = process.platform === 'darwin' ? 'Option types signs? Press Ctrl+K, then the letter' : 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
     const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
     const wide = r.w >= keyW + 51;
     const rowW = (wide ? 49 : 20) + keyW;
@@ -2784,7 +2799,10 @@ export class App {
       const c = cmds.find((x) => this.bindingApplies(COMMANDS[x].when));
       if (c && !(keys.get(c)?.length <= key.length)) keys.set(c, key);
     }
-    return [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`).join('   ') + `   ${K('esc')} cancel`;
+    const list = [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`);
+    const letters = this.afterCtrlK(first).map((w) => this.key(w)).join(' ');
+    if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with Alt`);
+    return list.join('   ') + `   ${K('esc')} cancel`;
   }
 
   context() {

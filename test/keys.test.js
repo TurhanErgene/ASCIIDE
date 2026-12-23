@@ -203,3 +203,33 @@ test('Ctrl+K I without a language server says what one is and how to get it', as
   await new Promise((r) => setTimeout(r, 150)); // a lone Esc could be the start of a longer key
   assert.equal(w.app.hover, null);
 });
+
+test('Ctrl+K then a letter does what Alt with it does', () => {
+  const w = world();
+  w.press(CTRLK, 'w');
+  assert.equal(w.app.chord?.what, 'window');
+  w.press('1');
+  assert.equal(w.app.focus, 'editor');
+  w.press(CTRLK, 'T');
+  assert.equal(w.app.chord?.what, 'terminal', 'Caps Lock does not matter');
+  w.app.chord = null;
+  w.press(CTRLK, 'f');
+  assert.ok(w.app.searchOpen);
+  w.app.searchOpen = false;
+  w.press(CTRLK, 'p');
+  assert.ok(w.app.palette);
+  w.app.palette = null;
+  w.press(CTRLK, 'g');
+  assert.equal(w.app.sideView, 'git');
+  assert.match(w.app.pairHint('ctrl+k'), /as with Alt/);
+  assert.equal(w.d.lines[0], 'line1', 'nothing was typed');
+});
+
+test('Ctrl+K then a letter follows your own letters and gives way to your own pairs', () => {
+  const w = world('{ "keys": { "window": "y" }, "keybindings": { "ctrl+k g": "editor.deleteLine" } }');
+  w.press(CTRLK, 'y');
+  assert.equal(w.app.chord?.what, 'window');
+  w.app.chord = null;
+  w.press(CTRLK, 'g');
+  assert.equal(w.d.lines[0], 'line2');
+});

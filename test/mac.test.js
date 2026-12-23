@@ -40,7 +40,16 @@ test('Option that types signs: says once which setting makes it Alt', async () =
   assert.equal(app.note, null);
   app.optionHint({ name: '†', ch: '†' });
   assert.match(app.note.text, /Use Option as Meta key/);
+  assert.match(app.note.text, /Ctrl\+K, then the letter/);
   app.note = null;
   app.optionHint({ name: '†', ch: '†' });
   assert.equal(app.note, null);
+});
+
+test('signs of other keyboards count too, but not in text', async () => {
+  const { isOptionSign } = await import('../src/input.js');
+  for (const c of 'Ωéª') assert.ok(isOptionSign(c), c);
+  assert.ok(!isOptionSign('é', true), 'é may be meant while typing');
+  assert.ok(isOptionSign('Ω', true));
+  assert.ok(!isOptionSign('t') && !isOptionSign(undefined));
 });

@@ -193,6 +193,8 @@ test('key test sorts keys into arrived, changed and missing', () => {
   const mac = new KeyTest();
   mac.onKey(parseOne('†', true).key);
   assert.match(mac.render(100, 24), /Press:  Alt\+T[^]*Option typed †[^]*Option/);
+  mac.onKey(parseOne('é', true).key);
+  assert.match(mac.render(100, 24), /Option typed É[^]*Ctrl\+K/, 'whatever the keyboard types');
   mac.onKey(parseOne('\x1bt', true).key);
   assert.match(mac.render(100, 24), /Press:  Alt\+W[^]*\[ok\] Alt\+T/);
 });

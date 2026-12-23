@@ -231,6 +231,10 @@ export function encodeForPty(k, { appCursor = false } = {}) {
 // while the terminal does not send it as Alt.
 export const OPTION_SIGNS = new Set('†∑´øƒ©π∂œ');
 
+// Did Option type this? Which sign it is depends on the keyboard, so any letter
+// outside ASCII counts, except while `typing` text, where it may be meant.
+export const isOptionSign = (ch, typing = false) => !!ch && (OPTION_SIGNS.has(ch) || ch === 'Ω' || !typing && /[^\x00-\x7f]/.test(ch));
+
 // Where that is switched on in the terminal app we run in.
 export const optionSetting = () => process.env.TERM_PROGRAM === 'iTerm.app'
   ? 'Settings > Profiles > Keys > Left Option key: Esc+'

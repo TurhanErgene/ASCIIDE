@@ -99,6 +99,7 @@ command palette, where *Help: List all key bindings* has the full list.
 | `F5` / `Shift+F5` | run or build / stop |
 | `Alt+P` or `F1` | command palette |
 | `Alt+D` / `Alt+Q` | detach / quit |
+| `Ctrl+K` then the letter | the same as `Alt` with it, outside a shell (`O` is `Ctrl+O`) |
 | `Ctrl+B` / `Ctrl+J` | show or hide the sidebar / the terminal |
 | `Ctrl+PgUp` / `PgDn` | previous / next window, or terminal |
 | `Alt+Left` / `Right` | move between sidebar, editor and split halves |
@@ -141,8 +142,14 @@ key that is not a terminal command is passed on together with it.
 
 ### On a Mac
 
-`Alt` is the `Option` key, which types characters such as `†` until you tell
-your terminal otherwise. This is needed once:
+`Alt` is the `Option` key, which types signs such as `†` or `Ω` in most
+terminals. Nothing needs to be set: press `Ctrl+K` and then the letter instead,
+so `Ctrl+K` `W` for `Alt+W`. In a shell, where `Ctrl+K` belongs to the shell,
+`Ctrl+T` starts the terminal keys and `F1` lists all commands. `Cmd` cannot be
+used, as terminals keep it for themselves.
+
+To use `Option` as `Alt`, tell your terminal once. `Option` then no longer types
+signs, which matters if your keyboard needs it for `@`, `[` or `{`:
 
 | Terminal | Setting |
 | --- | --- |
