@@ -1,6 +1,6 @@
 {
   "name": "asciide",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A VS Code-like IDE drawn in ASCII that runs in any terminal, locally or over SSH",
   "keywords": [
     "terminal",
