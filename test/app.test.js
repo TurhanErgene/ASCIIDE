@@ -269,7 +269,7 @@ test('find bar, F3 and go to line', () => {
   press(app, '\x06');
   typeText(app, 'class App');
   assert.equal(d.selText(), 'class App', 'live search selects the match');
-  assert.match(app.textIn.info(), /1 matches/);
+  assert.match(app.textIn.info(), /^1 match$/);
   press(app, '\x1b');
   assert.equal(app.textIn, null);
   assert.equal(d.search, '', 'highlights cleared');

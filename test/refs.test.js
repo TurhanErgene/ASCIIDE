@@ -142,7 +142,7 @@ test('rename: shows the changes, then changes open, unsaved and closed files, an
   const b = w.app.wins.find((d) => d.title === 'b.py');
   assert.deepEqual([b.lines.join('\n'), b.dirty], ['from a import run\nrun()\nx = 1', true]);
   assert.match(w.say(), /in 3 files, not all saved yet/);
-  w.app.commands().find((c) => c.label === 'Edit: Undo the last rename').run();
+  w.app.commands().find((c) => c.label === 'Edit: Undo the last rename or replace in files').run();
   assert.equal(w.read('a.py'), 'def go():\r\n    pass\r\n');
   assert.equal(w.read('c.py'), 'from a import go\r\ngo(); go()\r\n');
   assert.equal(b.lines[1], 'go()');

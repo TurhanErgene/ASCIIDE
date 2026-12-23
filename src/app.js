@@ -24,6 +24,7 @@ import * as refs from './refs.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
 import { Keeper, bringBack } from './recover.js';
+import * as replace from './replace.js';
 import { pbcopy, usesPbcopy } from './pasteboard.js';
 import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
@@ -190,6 +191,7 @@ Claude Code
   {explorer}              explorer (press again to go back)
   {open}              open a file by name (fuzzy search)
   {search}              search in every file; F4 / Shift+F4 step through results
+         then Tab    replace in every file: shows each change first
   {git}              git: changed files, diffs, stage, commit (press again to go back)
   {palette}              command palette
   {detach}              detach: leave everything running, come back with "acd"
@@ -236,6 +238,8 @@ Editor windows
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
   Ctrl+Shift+Up/Down select 5 lines at a time    Shift+PgUp/PgDn a page
   Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
+  Ctrl+R replace: y / n for each match, a for all the rest. With several lines
+  selected, only in them. Alt+C in find and replace: capitals always count
   Ctrl+G go to line (line or line:col), or +50 / -50 to move that far
   Alt+PgUp/PgDn 20 lines ("jumpLines" in the settings); with Shift selects
   Ctrl+Left/Right by word    Ctrl+Home/End top/bottom    PgUp/PgDn page
@@ -345,7 +349,8 @@ export class App {
     this.lastRun = null;
     this.stepIn = 'search'; // what F4 steps through: 'search' | 'run' | 'refs'
     this.refs = null; // { word, list, at } of the last "find every use"
-    this.renamed = null; // the last rename, to undo it
+    this.renamed = null; // the last rename or replace in files, to undo it
+    this.replaced = null; // { q, to } of the last replace in a file
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
     this.hover = null; // { doc, cy, cx, lines } shown under the cursor
@@ -462,6 +467,7 @@ export class App {
     this.endDrag();
     this.chord = null;
     this.pair = null;
+    if (this.prompt && this.curDoc()) this.curDoc().search = ''; // it may have been asking about a match
     this.prompt = null;
   }
 
@@ -612,7 +618,7 @@ export class App {
       if (r?.close) {
         this.searchOpen = false;
         if (r.open) this.openResult(r.open);
-      }
+      } else if (r?.replace) replace.replaceAll(this);
     } else if (this.palette) {
       const r = this.palette.handleKey(k);
       if (r?.close) {
@@ -754,6 +760,8 @@ export class App {
       case 'editor.complete': return this.complete(d, true);
       case 'editor.definition': return this.gotoDefinition(d);
       case 'editor.back': return this.jumpBack();
+      case 'editor.replace': return replace.replaceBar(this);
+      case 'search.replace': return this.openSearch(true);
       case 'editor.references': return refs.find(this, d);
       case 'editor.rename': return refs.rename(this, d);
       case 'git.blame': return void history.toggleBlame(this, d);
@@ -1905,14 +1913,15 @@ export class App {
     this.palette = new Palette(items, { title: 'OPEN FILE', note: partial ? '+ (stopped early)' : ' files', boost });
   }
 
-  openSearch() {
-    if (!this.search) this.search = new SearchView({ root: this.cwd, rel: (p) => this.rel(p), onChange: () => this.requestRender() });
+  openSearch(replacing = false) {
+    if (!this.search) this.search = new SearchView({ root: this.cwd, rel: (p) => this.rel(p), onChange: () => this.requestRender(), unsaved: () => new Map(this.wins.filter((w) => w?.dirty && w.file).map((w) => [w.file, w.lines.join('\n')])) });
     const d = this.focus === 'editor' ? this.curDoc() : null;
     const sel = d?.selRange() ? d.selText() : '';
     if (sel && !sel.includes('\n') && sel !== this.search.query) {
       this.search.input = new LineInput(sel);
       this.search.schedule(0);
     } else if (this.search.query && this.search.state !== 'searching') this.search.schedule(0); // files may have changed
+    this.search.setReplacing(replacing);
     this.searchOpen = true;
     this.stepIn = 'search';
   }
@@ -2039,11 +2048,19 @@ export class App {
     this.askText({
       label: 'find',
       value: preset,
-      hint: 'Enter/Down next  Up prev  Esc close',
-      info: () => (d.search ? `${d.countMatches(d.search)} matches` : ''),
+      hint: 'Enter/Down next  Up prev  Tab replace  Esc close',
+      info: () => (d.search ? replace.about(d.countMatches(d.search)) : ''),
       onChange: update,
       onKey: (k) => {
         const q = this.textIn.line.value;
+        if (replace.caseKey(k)) {
+          update(q);
+          return true;
+        }
+        if (k.name === 'tab') {
+          if (q) replace.askWith(this, d, q);
+          return true;
+        }
         if ((k.name === 'enter' || k.name === 'down' || k.name === 'f3') && !k.shift) {
           if (q && !d.find(q, 1)) this.flash(`! no match for "${q}"`);
           this.lastSearch = q;
@@ -2435,12 +2452,14 @@ export class App {
       { label: 'File: Delete', keys: 'd (explorer)', run: () => this.explorerDelete() },
       { label: 'Edit: Find', keys: 'Ctrl+F', run: () => this.findBar() },
       { label: 'Search: Find in all files', keys: `${P}${this.key('search')}`, run: () => this.openSearch() },
+      { label: 'Edit: Find and replace', keys: 'Ctrl+R', run: () => replace.replaceBar(this) },
+      { label: 'Search: Replace in all files', keys: `${P}${this.key('search')} Tab`, run: () => this.openSearch(true) },
       { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
-      { label: 'Edit: Undo the last rename', keys: '', run: () => refs.undo(this) },
+      { label: 'Edit: Undo the last rename or replace in files', keys: '', run: () => refs.undo(this) },
       { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
       { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
       { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },

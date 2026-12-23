@@ -3,6 +3,7 @@ import path from 'node:path';
 import { T } from './theme.js';
 import { charWidth, strWidth, truncate } from './width.js';
 import { detectLang, tokenize } from './highlight.js';
+import { finder } from './match.js';
 
 // A plain-text editing window: cursor, selection, scrolling, auto-indent,
 // undo/redo, search and syntax colours.
@@ -52,12 +53,6 @@ export function idxAtVis(line, target) {
 }
 
 // Smart case: a query with capitals matches case-sensitively.
-function matcher(q) {
-  const cs = /[A-Z]/.test(q);
-  const qq = cs ? q : q.toLowerCase();
-  return { qq, norm: (s) => (cs ? s : s.toLowerCase()) };
-}
-
 export class Doc {
   constructor({ file = null, title = null, text = '', readOnly = false } = {}) {
     this.file = file;
@@ -747,22 +742,21 @@ export class Doc {
   find(q, dir = 1, stay = false) {
     if (!q) return false;
     this.extra = [];
-    const { qq, norm } = matcher(q);
+    const all = finder(q);
     const r = this.selRange();
     const cur = { cy: this.cy, cx: this.cx };
     const from = r ? (stay || dir < 0 ? r.a : r.b) : cur;
     const n = this.lines.length;
     for (let k = 0; k <= n; k++) {
       const row = dir > 0 ? (from.cy + k) % n : (((from.cy - k) % n) + n) % n;
-      const line = norm(this.lines[row]);
-      let idx;
-      if (dir > 0) idx = line.indexOf(qq, k === 0 ? from.cx : 0);
-      else if (k === 0) idx = from.cx > 0 ? line.lastIndexOf(qq, from.cx - 1) : -1;
-      else idx = line.lastIndexOf(qq);
-      if (idx >= 0) {
-        this.anchor = { cy: row, cx: idx };
+      const line = this.lines[row];
+      let hit;
+      if (dir > 0) hit = all(line, k === 0 ? from.cx : 0)[0];
+      else hit = all(line).filter((h) => k > 0 || h.col < from.cx).at(-1);
+      if (hit) {
+        this.anchor = { cy: row, cx: hit.col };
         this.cy = row;
-        this.setX(idx + q.length);
+        this.setX(hit.col + hit.len);
         this.centerNext = true;
         return true;
       }
@@ -772,12 +766,9 @@ export class Doc {
 
   countMatches(q) {
     if (!q) return 0;
-    const { qq, norm } = matcher(q);
+    const all = finder(q);
     let c = 0;
-    for (const l of this.lines) {
-      const s = norm(l);
-      for (let i = s.indexOf(qq); i >= 0; i = s.indexOf(qq, i + qq.length)) c++;
-    }
+    for (const l of this.lines) c += all(l).length;
     return c;
   }
 
@@ -936,13 +927,8 @@ export class Doc {
     // selection and search matches, as [start, end) index ranges
     const marks = sel.filter((s) => ln >= s.a.cy && ln <= s.b.cy).map((s) => [ln === s.a.cy ? s.a.cx : 0, ln === s.b.cy ? s.b.cx : line.length + 1]);
     const inSel = (i) => marks.some(([a, b]) => i >= a && i < b);
-    const hits = [];
-    if (this.search) {
-      const { qq, norm } = matcher(this.search);
-      const s = norm(line);
-      for (let i = s.indexOf(qq); i >= 0; i = s.indexOf(qq, i + qq.length)) hits.push(i);
-    }
-    const inHit = (i) => hits.some((h) => i >= h && i < h + this.search.length);
+    const hits = this.search ? finder(this.search)(line) : [];
+    const inHit = (i) => hits.some((h) => i >= h.col && i < h.col + h.len);
     const L = this.scrollX;
     let v = 0;
     for (let i = 0; i < line.length; ) {

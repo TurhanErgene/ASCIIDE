@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -337,6 +337,46 @@ const scenarios = {
       await send('y', 1500);
     }
     expect('quitting still works', () => exited && exited.exitCode === 0);
+  },
+
+  async replace() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-replace-'));
+    const read = (n) => fs.readFileSync(path.join(dir, n), 'utf8');
+    fs.writeFileSync(path.join(dir, 'a.js'), 'const colour = 1;\nuse(colour, colour);\n');
+    fs.writeFileSync(path.join(dir, 'b.js'), 'print(colour);\n// the colour stays\n');
+    launch(['--no-server', path.join(dir, 'a.js')]);
+    await until('the file is open', (t) => t.includes('const colour'));
+    await send('\x12', 300);
+    await type('colour\r', 300);
+    await type('color\r', 400);
+    snap('asking about a match');
+    expect('it asks about the first match', (t) => t.includes('Replace with "color"?  1 of 3'));
+    await send('n', 200);
+    await send('a', 400);
+    expect('the rest is replaced', (t) => t.includes('const colour') && t.includes('use(color, color)') && t.includes('replaced 2, left 1'));
+    await send('\x1a', 300);
+    await send(keys.ctrlS, 500);
+    await send('\x1bf', 300);
+    await send('\x15', 100);
+    await type('colour', 200);
+    await until('the search lists the lines', (t) => t.includes('matches in 2 files'));
+    await send('\t', 200);
+    await type('color\r', 400);
+    await send('\x1b[F', 200); // End does nothing in the list
+    for (let i = 0; i < 3; i++) await send(keys.down, 100);
+    await send(' ', 400);
+    snap('replace in files');
+    expect('it shows the line left out', (t) => t.includes('REPLACE IN FILES') && /\[ \] b\.js:2/.test(t) && t.includes('4 matches in 2 files'));
+    await send(keys.enter, 300);
+    expect('it asks once more', (t) => t.includes('Replace 4 matches in 2 files with "color"?'));
+    await send('y', 800);
+    expect('both files have it', () => read('a.js') === 'const color = 1;\nuse(color, color);\n' && read('b.js') === 'print(color);\n// the colour stays\n');
+    await send('\x1bOP', 300);
+    await type('undo the last\r', 800);
+    expect('and it can be undone', () => read('a.js').includes('const colour') && read('b.js').includes('print(colour)'));
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async recover() {

@@ -53,6 +53,8 @@ export const COMMANDS = {
   'editor.complete': { label: 'Show completions', when: 'editor' },
   'editor.definition': { label: 'Go to definition', when: 'editor' },
   'editor.back': { label: 'Go back to where you jumped from', when: 'editor' },
+  'editor.replace': { label: 'Find and replace in the file', when: 'editor' },
+  'search.replace': { label: 'Find and replace in all files', when: 'noShell' },
   'editor.references': { label: 'Find every use of the word', when: 'editor' },
   'editor.rename': { label: 'Rename the word everywhere', when: 'editor' },
   'git.blame': { label: 'Show / hide who last changed each line', when: 'editor' },
@@ -109,6 +111,9 @@ export const DEFAULT_BINDINGS = {
   'alt+shift+f12': ['editor.references'],
   'ctrl+k ctrl+r': ['editor.references'],
   'ctrl+k r': ['editor.references'],
+  'ctrl+r': ['editor.replace'],
+  'ctrl+h': ['editor.replace'], // VS Code's key; most terminals send it as Backspace
+  'ctrl+shift+h': ['search.replace'],
   f2: ['editor.rename'],
   'ctrl+k ctrl+i': ['editor.hover'],
   'ctrl+k i': ['editor.hover'],

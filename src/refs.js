@@ -12,7 +12,7 @@ const MAX_TEXT_USES = 2000;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRe = (word) => new RegExp(`(?<![\\p{L}\\p{N}_$])${esc(word)}(?![\\p{L}\\p{N}_$])`, 'gu');
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
-const docOf = (app, file) => app.wins.find((d) => sameFile(d?.file, file)) || null;
+export const docOf = (app, file) => app.wins.find((d) => sameFile(d?.file, file)) || null;
 
 // Uses of the word in some lines: [{ line, col, len }] (0-based).
 export function usesIn(lines, word) {
@@ -257,7 +257,7 @@ function prepare(app, { file, doc = docOf(app, file), edits }, word, to) {
   return { file, doc, before, after: applyEdits(before, edits) };
 }
 
-function read(file, name) {
+export function read(file, name) {
   const buf = fs.readFileSync(file);
   const text = buf.toString('utf8');
   if (!Buffer.from(text).equals(buf)) throw new Error(`${name} is not UTF-8 text`);
@@ -284,7 +284,7 @@ function put(app, c, from, text) {
   if (clean) d.save();
 }
 
-function putAll(app, changes, from, to) {
+export function putAll(app, changes, from, to) {
   const done = [];
   const failed = [];
   for (const c of changes) {
@@ -304,18 +304,19 @@ function putAll(app, changes, from, to) {
 
 function apply(app, changes, word, to) {
   const { done, failed } = putAll(app, changes, 'before', 'after');
-  app.renamed = done.length ? { changes: done, word, to } : null;
+  app.renamed = done.length ? { changes: done, word, to } : null; // `replace: true` when replace.js did it
   app.refs = null; // the places have moved
-  if (failed.length) return app.flash(`! ${word} NOT renamed in ${failed.join(', ')}; done in ${count(done.length, 'file')}   F1 > Undo the last rename`, 12000);
+  if (failed.length) return app.flash(`! ${word} NOT renamed in ${failed.join(', ')}; done in ${count(done.length, 'file')}   F1 > Undo the last rename or replace`, 12000);
   const unsaved = done.filter((c) => c.doc?.dirty).length;
-  app.flash(`renamed ${word} to ${to} in ${count(done.length, 'file')}${unsaved ? ', not all saved yet' : ''}   F1 > Undo the last rename`, 7000);
+  app.flash(`renamed ${word} to ${to} in ${count(done.length, 'file')}${unsaved ? ', not all saved yet' : ''}   F1 > Undo the last rename or replace`, 7000);
 }
 
 export function undo(app) {
   const r = app.renamed;
-  if (!r) return app.flash('no rename to undo');
+  if (!r) return app.flash('no rename or replace in files to undo');
   const { done, failed } = putAll(app, r.changes, 'after', 'before');
   app.renamed = failed.length ? { ...r, changes: r.changes.filter((c) => !done.includes(c)) } : null;
   if (failed.length) return app.flash(`! not undone in ${failed.join(', ')}`, 12000);
+  if (r.replace) return app.flash(`the replaced text is back in ${count(done.length, 'file')}`);
   app.flash(`${r.to} is ${r.word} again in ${count(done.length, 'file')}`);
 }

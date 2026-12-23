@@ -19,7 +19,7 @@ any server you can SSH into, with VS Code-like keys.
   file with `F2`
 - **Git:** changed files marked in the tree; diff, stage, commit, push,
   pull, branches and stashes in the sidebar; history, and who changed a line
-- **Search** in every file, and open any file by typing part of its name
+- **Search and replace** in every file, and open any file by typing part of its name
 - **Claude Code beside your code:** `Ctrl+K` then `A` puts the selected lines into
   the prompt of your own Claude Code
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
@@ -94,7 +94,7 @@ command palette, where *Help: List all key bindings* has the full list.
 | `Alt+1`-`9` | go to an editor window |
 | `Alt+E` | explorer |
 | `Alt+O` or `Ctrl+P` | open a file by name |
-| `Alt+F` | search in every file; `F4` goes to the next result |
+| `Alt+F` | search in every file; `F4` goes to the next result, `Tab` replaces |
 | `Alt+G` | git |
 | `F5` / `Shift+F5` | run or build / stop |
 | `Alt+P` or `F1` | command palette |
@@ -104,7 +104,7 @@ command palette, where *Help: List all key bindings* has the full list.
 | `Alt+Left` / `Right` | move between sidebar, editor and split halves |
 
 **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Ctrl+C` / `X` /
-`V` copy, cut and paste, `Ctrl+F` find, `Ctrl+G` go to line (`+50` or `-50` moves that
+`V` copy, cut and paste, `Ctrl+F` find, `Ctrl+R` replace, `Ctrl+G` go to line (`+50` or `-50` moves that
 far), `Alt+PgUp` / `PgDn` move 20 lines (`"jumpLines"` in the settings; with `Shift`
 they select), `Alt+Up` / `Down`
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
@@ -246,6 +246,23 @@ goes to the shell.
 Your own command for a kind of file goes in the settings:
 `"run": { "py": "python3 -X dev {file}" }`.
 
+## Replace
+
+`Ctrl+R` replaces in the open file, or `Tab` in the find bar (`Ctrl+F`). It goes
+from match to match and asks: `y` yes, `n` skip, `a` all the rest. `Ctrl+Z` takes
+it back. With several lines selected, it stays inside them.
+
+`Alt+F` then `Tab` replaces in every file of the folder. Type what to find and
+what to put there, and look through the list: `Space` leaves a line out, `F` its
+whole file. The bottom shows the selected line before and after. `Enter` asks once
+more, then replaces. Files with unsaved text stay unsaved, the others are saved.
+*Undo the last rename or replace in files* in the `F1` menu takes it back in all
+files at once.
+
+Capitals count when you type one; `Alt+C` makes them always count. With `Ctrl+R` in
+the list you search for a pattern (regex); `$1` in the new text is then its first
+group, `\n` a line break.
+
 ## Definitions
 
 `F12` goes to where the word under the cursor is defined, `Shift+F12` comes
@@ -260,7 +277,7 @@ looks for the same word as text.
 
 `F2` renames the word in every file of the folder. It lists the changed lines
 first and changes nothing until you press `Enter` on the top line. Files with
-unsaved text stay unsaved. *Undo the last rename* in the `F1` menu takes it back
+unsaved text stay unsaved. *Undo the last rename or replace in files* in the `F1` menu takes it back
 in all files at once. Without a language server it changes only the open file.
 
 
