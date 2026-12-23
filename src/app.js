@@ -23,6 +23,7 @@ import * as runner from './runner.js';
 import * as refs from './refs.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
+import { Keeper, bringBack } from './recover.js';
 import { pbcopy, usesPbcopy } from './pasteboard.js';
 import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
@@ -225,6 +226,11 @@ Git ({git})
   Git does not trust a repository that another user owns, such as one in WSL
   opened from Windows. Asciide asks whether you do; t in the git view again.
 
+Unsaved text
+  A copy of it is kept while you type. After a crash or a power cut, opening
+  the folder again brings it back, still unsaved. "keepUnsaved": false in the
+  settings turns that off.
+
 Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
@@ -364,6 +370,8 @@ export class App {
     this.renderTimer = null;
     this.lastRender = 0;
     this.exiting = false;
+    this.keeper = null; // keeps copies of unsaved text (recover.js)
+    this.news = null; // what bringing them back has to say, once somebody looks
     this.who = whoLabel(cwd);
     this.cfg = null;
     this.truecolor = hasTruecolor(); // of the terminal showing us
@@ -387,6 +395,7 @@ export class App {
     process.on('SIGTERM', () => this.exit(0));
     process.on('uncaughtException', (e) => this.crash(e));
     this.boot(this.output.columns, this.output.rows);
+    this.bringBack();
     this.attachTTY(this.output);
   }
 
@@ -395,6 +404,16 @@ export class App {
     this.parser = createInputParser((k) => this.safe(() => this.onKey(k)));
     this.scr.resize(cols || 80, rows || 24);
     this.newTerminal(0);
+    this.keeper = new Keeper(this);
+  }
+
+  // Unsaved text that a crash or a power cut left behind in this folder.
+  bringBack() {
+    try {
+      this.news = bringBack(this);
+    } catch (e) {
+      this.news = `! could not bring unsaved text back from ${this.keeper.dir}: ${e.message}`;
+    }
   }
 
   feed(d) {
@@ -419,6 +438,8 @@ export class App {
     this.explorer.marks.poll(true).then(() => this.markSecrets());
     this.checkCode(true);
     this.checkUpdate();
+    if (this.news) this.flash(this.news, 20000);
+    this.news = null;
     clearTimeout(this.detectTimer);
     this.detectTimer = setTimeout(() => {
       if (this.kbd === 'detecting') {
@@ -537,9 +558,12 @@ export class App {
     this.requestRender();
   }
 
-  exit(code = 0) {
+  // `discard` when the user agreed to lose unsaved text; otherwise (the
+  // terminal was closed, the computer shuts down) it is kept.
+  exit(code = 0, { discard = false } = {}) {
     if (this.exiting) return;
     this.exiting = true;
+    this.keeper?.close({ discard });
     clearInterval(this.watchTimer);
     for (const t of this.terms) t?.kill();
     for (const c of this.lsps.values()) c?.proc.kill();
@@ -550,9 +574,10 @@ export class App {
   crash(e) {
     if (this.exiting) return;
     this.exiting = true;
+    this.keeper?.close();
     for (const t of this.terms) t?.kill();
     this.restore();
-    process.stderr.write(`acd crashed: ${e?.stack || e}\n`);
+    process.stderr.write(`acd crashed: ${e?.stack || e}\n${this.keeper?.kept.size ? 'Your unsaved text is kept: open the folder again to get it back.\n' : ''}`);
     (this.onExit || process.exit)(1);
   }
 
@@ -2359,7 +2384,7 @@ export class App {
     const det = this.session ? '   d detach (keep running)' : '';
     this.ask(`Quit Asciide${parts.length ? ` and close ${parts.join(' and ')}` : ''}?   y yes${det}   n no`, (k) => {
       if (k.name === 'y' || this.matchPrefix(k)?.what === 'quit') {
-        this.exit(0);
+        this.exit(0, { discard: true });
         return true;
       }
       if (this.session && k.name === 'd' && !k.ctrl && !k.alt) {

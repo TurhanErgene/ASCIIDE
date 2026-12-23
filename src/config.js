@@ -23,6 +23,7 @@ export const DEFAULTS = {
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   format: {}, // file extension -> [command, ...args]; false turns formatting off
   formatOnSave: false,
+  keepUnsaved: true, // copies of unsaved text, for after a crash
   run: {}, // file extension -> command line for F5; {file} is the file
   claude: null, // [command, ...args] of Claude Code; null finds it, false = off
   pwnls: null, // [command, ...args] of the secret scanner; null finds it, false = off
@@ -96,6 +97,10 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // gets the text on stdin and prints the result; {file} is the file's path.
   // "format": { "py": ["black", "-q", "--stdin-filename", "{file}", "-"] },
   // "formatOnSave": true,
+
+  // While text is unsaved, a copy lies in a private folder beside this file, to
+  // bring it back after a crash or a power cut. false = keep none.
+  // "keepUnsaved": false,
 
   // F5 runs the open file or the project. Your own command for a kind of file:
   // "run": { "py": "python3 -X dev {file}" },
@@ -230,7 +235,7 @@ export function normalize(raw) {
   num('sidebarWidth', 12, 120, true);
   num('scrollback', 0, 200000);
   if (cfg.tabSize) cfg.tabSize = Math.round(cfg.tabSize);
-  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave', 'updateCheck']) {
+  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave', 'keepUnsaved', 'updateCheck']) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);

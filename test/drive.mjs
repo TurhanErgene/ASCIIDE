@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -337,6 +337,35 @@ const scenarios = {
       await send('y', 1500);
     }
     expect('quitting still works', () => exited && exited.exitCode === 0);
+  },
+
+  async recover() {
+    // Asciide is killed without a chance to do anything (as in a power cut).
+    const { sessionInfo } = await import('../src/session.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-recover-'));
+    const file = path.join(dir, 'a.txt');
+    fs.writeFileSync(file, 'first line\n');
+    launch(['-s', SESSION, file]);
+    await until('the file is open', (t) => t.includes('first line'));
+    await type('unsaved-', 2500);
+    process.kill((await sessionInfo(SESSION)).pid, 'SIGKILL');
+    for (let i = 0; i < 100 && !exited; i++) await sleep(50);
+    expect('the session is gone', () => exited);
+    launch([], dir);
+    await until('the start screen says so', (t) => t.includes('1 unsaved file to bring back'));
+    await send(keys.esc, 1000);
+    launch(['-s', SESSION, dir]);
+    await until('the text is back, still unsaved', (t) => t.includes('unsaved-first line') && t.includes('a.txt*') && t.includes('brought back unsaved text'));
+    snap('brought back');
+    expect('the file is as it was', () => fs.readFileSync(file, 'utf8') === 'first line\n');
+    await send(keys.ctrlS, 1500);
+    expect('Ctrl+S saves it', () => fs.readFileSync(file, 'utf8') === 'unsaved-first line\n');
+    const left = `${process.env.ASCIIDE_CONFIG}.unsaved`;
+    for (let i = 0; i < 60 && fs.readdirSync(left).length; i++) await sleep(50);
+    expect('and no copy stays behind', () => !fs.readdirSync(left).length);
+    await send(keys.altQ, 300);
+    await send('y', 1500);
+    expect('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async start() {

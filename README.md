@@ -24,6 +24,8 @@ any server you can SSH into, with VS Code-like keys.
   the prompt of your own Claude Code
 - **Sessions that survive:** detach, or lose the SSH connection, and everything
   is still running when you come back
+- **Unsaved text is safe:** after a crash or a power cut it is back when you open
+  the folder again
 - **Finds secrets:** with [pwnls](https://github.com/TurhanErgene/pwnls), it marks
   API keys and `.env` files and asks before you commit one
 - **Nine colour themes,** dark, light and high contrast
@@ -328,6 +330,17 @@ keys. For example:
   "keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null }
 }
 ```
+
+### Unsaved text
+
+While a window has unsaved text, Asciide keeps a copy of it, about a second behind
+your typing. After a crash, a kill or a power cut, open the folder again: the
+text is back in its window, still unsaved. `Ctrl+S` saves it, `Ctrl+Z` shows the
+file as it is on disk. The start screen marks folders that have some.
+
+The copies lie in `~/.config/asciide/unsaved`, readable by you only, and go when
+you save the file or close it without saving. They hold the text as it is,
+passwords in it included; `"keepUnsaved": false` in the settings keeps none.
 
 ### Your own keys
 

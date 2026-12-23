@@ -5,6 +5,7 @@ import { loadConfig } from './config.js';
 import { createInputParser } from './input.js';
 import { fuzzyScore } from './palette.js';
 import { forget, loadRecent, samePath } from './recent.js';
+import { leftBehind } from './recover.js';
 import { Screen } from './screen.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 import { T, hasTruecolor, setColors } from './theme.js';
@@ -41,7 +42,7 @@ export function ago(at, now = Date.now()) {
 // what to open: { session } | { folder, file?, fresh? }; `end` is the session
 // and `forget` the path that Del is about. Running sessions show their own
 // number, the rest go on from there.
-export function startItems({ cwd, sessions, recent, stamp }) {
+export function startItems({ cwd, sessions, recent, stamp, left = [] }) {
   const items = [];
   const here = sessions.find((s) => samePath(path.resolve(s.cwd), cwd));
   const about = (s) => {
@@ -52,17 +53,24 @@ export function startItems({ cwd, sessions, recent, stamp }) {
     if (s.stamp !== stamp) bits.push('old version');
     return bits.join(', ');
   };
+  // Folders with unsaved text from a crash, also those not on the list.
+  const lost = (f) => {
+    const n = left.filter((c) => samePath(c, f)).length;
+    return n ? `${count(n, 'unsaved file')} to bring back` : '';
+  };
+  const more = left.filter((f, i) => left.findIndex((g) => samePath(f, g)) === i && !recent.folders.some((r) => samePath(r.path, f)));
+  const folders = [...more.map((f) => ({ path: f })), ...recent.folders];
   const THIS = 'THIS FOLDER';
   if (here) {
     items.push({ section: THIS, label: `Go back to ${here.name}`, detail: tidy(cwd), note: about(here), num: here.id, go: { session: here.name }, end: here });
     items.push({ section: THIS, label: 'New session', detail: 'a second one for this folder', go: { folder: cwd, fresh: true } });
-  } else items.push({ section: THIS, label: `Open ${base(cwd)}`, detail: tidy(cwd), go: { folder: cwd } });
+  } else items.push({ section: THIS, label: `Open ${base(cwd)}`, detail: tidy(cwd), note: lost(cwd), go: { folder: cwd } });
 
   for (const s of sessions.filter((x) => x !== here)) items.push({ section: 'RUNNING SESSIONS', num: s.id, label: s.name, detail: tidy(s.cwd), note: about(s), go: { session: s.name }, end: s });
   let num = Math.max(0, ...sessions.map((s) => s.id));
-  for (const { path: f, at } of recent.folders) {
+  for (const { path: f, at } of folders) {
     if (samePath(f, cwd) || sessions.some((s) => samePath(s.cwd, f))) continue;
-    items.push({ section: 'RECENT FOLDERS', num: ++num, label: base(f), detail: tidy(f), note: ago(at), go: { folder: f }, forget: f });
+    items.push({ section: 'RECENT FOLDERS', num: ++num, label: base(f), detail: tidy(f), note: lost(f) || ago(at), go: { folder: f }, forget: f });
   }
   for (const f of recent.files.slice(0, FILES_SHOWN)) items.push({ section: 'RECENT FILES', num: ++num, label: base(f.path), detail: tidy(path.dirname(f.path)), go: { folder: f.folder, file: f.path }, forget: f.path });
   return items;
@@ -230,7 +238,7 @@ export async function runStart({ cwd, load, end, stamp, note = '', input = proce
   scr.setLook(T.base, T.cursor);
   const items = async () => {
     const sessions = await load();
-    return startItems({ cwd, sessions, recent: loadRecent(), stamp });
+    return startItems({ cwd, sessions, recent: loadRecent(), stamp, left: leftBehind().map((c) => c.cwd) });
   };
   const view = new StartScreen(await items(), { cwd, onForget: (p) => forget(p) });
   view.note = note;

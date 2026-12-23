@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { App } from './app.js';
 import { watchCode } from './build.js';
+import { forgetOwner } from './recover.js';
 import { addFolder } from './recent.js';
 import { sockPath, readMessages, send, connect, restartPath, sessionList, freeNumber } from './session.js';
 
@@ -40,7 +41,7 @@ export async function runServer(name, cwd) {
 
   // Leave the open files for the next server, then go; the client starts it.
   const restart = () => {
-    fs.writeFileSync(restartPath(name), JSON.stringify({ ...app.snapshot(), id: app.session.id }), { mode: 0o600 });
+    fs.writeFileSync(restartPath(name), JSON.stringify({ ...app.snapshot(), id: app.session.id, owner: app.keeper?.owner }), { mode: 0o600 });
     drop('restart');
     app.exit(0);
   };
@@ -89,7 +90,7 @@ export async function runServer(name, cwd) {
       } else if (m.t === 'kill') {
         send(c, { t: 'bye', reason: 'killed' });
         c.end();
-        app.exit(0);
+        app.exit(0, { discard: true });
       }
     });
     c.on('close', () => {
@@ -136,7 +137,9 @@ export async function runServer(name, cwd) {
       const snap = JSON.parse(saved);
       app.restoreSnapshot(snap);
       keep = snap.id;
+      app.keeper.flush();
       fs.unlinkSync(file);
+      if (snap.owner) forgetOwner(snap.owner);
     } catch (e) {
       // Keep what it holds (unsaved text), out of the way of the next start.
       fs.renameSync(file, `${file}.failed`);
@@ -144,6 +147,9 @@ export async function runServer(name, cwd) {
       process.stderr.write(`restart: ${e?.stack || e}\n`);
     }
   }
+
+  app.bringBack();
+  if (app.attached && app.news) app.flash(app.news, 20000), (app.news = null);
 
   const used = new Set((await sessionList(name)).map((s) => s.id));
   app.session.id = keep && !used.has(keep) ? keep : freeNumber(used);
