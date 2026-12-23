@@ -254,6 +254,12 @@ Settings
   Command palette > "Settings: Choose colour theme" (Ctrl+K Ctrl+T outside a
   shell) previews each theme as you move; Enter keeps it, Esc goes back.
 
+On a Mac
+  Alt is the Option key. If Option+T types a sign, tell your terminal once:
+  Terminal: Settings > Profiles > Keyboard > Use Option as Meta key.
+  iTerm2: Settings > Profiles > Keys > Left Option key: Esc+.
+  F1 to F12 need fn on most MacBooks.
+
 Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
   Ctrl+Shift+T and Ctrl+Shift+W for their own tabs, and terminals built on
@@ -276,6 +282,10 @@ function splitRects(r, sp, minW) {
 }
 const ED_MIN = 24;
 const TERM_MIN = 20;
+
+// What Option types on a Mac with the letters of our Alt keys (t w e o f g p d q),
+// while the terminal does not send it as Alt.
+const OPTION_SIGNS = new Set('†∑´øƒ©π∂œ');
 
 // Markup for key hints in the status bar: K('x') renders highlighted.
 const K = (s) => `\u0001${s}\u0002`;
@@ -594,8 +604,17 @@ export class App {
         if (p) this.onPrefix(p);
         else this.routeKey(k);
       }
+      if (process.platform === 'darwin') this.optionHint(k);
     }
     this.requestRender();
+  }
+
+  // Said once: Option+T that types a sign leaves a new Mac user with no keys.
+  optionHint(k) {
+    if (this.toldOption || !OPTION_SIGNS.has(k.ch) || k.ctrl || k.alt) return;
+    this.toldOption = true;
+    const how = process.env.TERM_PROGRAM === 'iTerm.app' ? 'Settings > Profiles > Keys > Left Option key: Esc+' : 'Terminal > Settings > Profiles > Keyboard > Use Option as Meta key';
+    this.flash(`Option should work as Alt here: ${how}`, 15000);
   }
 
   // VS Code's keys, where they get through a terminal. Ctrl+B and Ctrl+J work

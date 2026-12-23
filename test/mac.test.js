@@ -31,3 +31,16 @@ test('the longest session name can be listened on', async () => {
   await new Promise((ok, bad) => s.on('error', bad).listen(at, ok));
   await new Promise((r) => s.close(r));
 });
+
+test('Option that types signs: says once which setting makes it Alt', async () => {
+  process.env.ASCIIDE_NO_LSP = '1';
+  const { App } = await import('../src/app.js');
+  const app = new App({ cwd: process.cwd(), input: {}, output: { write() {}, columns: 120, rows: 40 } });
+  app.optionHint({ name: 't', ch: 't' });
+  assert.equal(app.note, null);
+  app.optionHint({ name: '†', ch: '†' });
+  assert.match(app.note.text, /Use Option as Meta key/);
+  app.note = null;
+  app.optionHint({ name: '†', ch: '†' });
+  assert.equal(app.note, null);
+});

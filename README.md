@@ -29,7 +29,8 @@ any server you can SSH into, with VS Code-like keys.
 - **Nine colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
-Tested on Windows and Linux. The unit tests also pass on macOS, but nobody has used it there yet.
+Tested on Windows and Linux. On macOS every test passes, on screen too, but
+nobody has used it there day to day yet; see [On a Mac](#on-a-mac).
 
 ![Asciide: file tree with git marks, a Python file with completions, and a shell](docs/editor.png)
 
@@ -135,6 +136,28 @@ so Asciide never sees them. `Alt` gets through nearly everywhere.
 `Ctrl+Shift+<key>` works as well where the terminal passes it on, which you can
 check with `acd keys`. `Ctrl+T` also starts the terminal keys; in a shell, any
 key that is not a terminal command is passed on together with it.
+
+### On a Mac
+
+`Alt` is the `Option` key, which types characters such as `†` until you tell
+your terminal otherwise. This is needed once:
+
+| Terminal | Setting |
+| --- | --- |
+| Terminal | Settings > Profiles > Keyboard > *Use Option as Meta key* |
+| iTerm2 | Settings > Profiles > Keys > *Left Option key*: `Esc+` |
+| kitty | `macos_option_as_alt yes` in `kitty.conf` |
+| Ghostty | `macos-option-as-alt = true` in its config |
+| VS Code | `"terminal.integrated.macOptionIsMeta": true` |
+
+- `F1` to `F12` need `fn` on most MacBooks. `Alt+P` opens the command palette
+  as `F1` does, and any other key can be changed in *Settings: Change keys*.
+- macOS keeps `Ctrl` with the arrow keys for Mission Control. Turn those off in
+  System Settings > Keyboard > Keyboard Shortcuts to move by word.
+- What you copy goes to the Mac's clipboard in every terminal.
+- `acd keys` shows which keys your terminal lets through.
+
+Is something off? Please [open an issue](https://github.com/TurhanErgene/ASCIIDE/issues).
 
 ## Updating
 
