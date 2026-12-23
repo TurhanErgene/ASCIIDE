@@ -49,7 +49,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -694,6 +694,41 @@ process.stdin.on('data', (d) => {
     await until('what is typed goes on after them', (t) => t.includes('@"a b.txt#L2" why?'));
     await send(keys.enter, 500);
     await until('the window shows what it changed on disk', (t) => t.includes('2 | CHANGED'));
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
+  // Changing a key, and the bigger steps through a file.
+  async rebind() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-rebind-'));
+    fs.writeFileSync(path.join(dir, 'a.js'), Array.from({ length: 300 }, (_, i) => `const n${i + 1} = 0;`).join('\n'));
+    fs.rmSync(process.env.ASCIIDE_CONFIG, { force: true });
+    launch(['--no-server', path.join(dir, 'a.js')], dir);
+    await until('started', (t) => /1:a\.js/.test(t));
+    await send('\x1b[6;3~', 300);
+    await until('Alt+PgDn moves 20 lines', (t) => /\b21 \| const n21\b/.test(t) && !/ 1 \| const n1 /.test(t));
+    await send('\x07', 200);
+    await type('+100');
+    await send(keys.enter, 300);
+    await until('Ctrl+G +100', (t) => t.includes('121 | const n121'));
+    await send('\x0b', 200);
+    await send('\x13', 300);
+    await until('Ctrl+K Ctrl+S lists the keys', (t) => t.includes('CHANGE A KEY'));
+    snap('the list');
+    await type('delete line');
+    await send(keys.enter, 300);
+    await send('\x1bm', 300);
+    snap('a new key');
+    await send(keys.enter, 300);
+    await until('the list shows the new key', (t) => /Delete line\(s\) +Alt\+M/.test(t));
+    await send('\x1b', 300);
+    await send('\x1bm', 300);
+    await until('and it works', (t) => !t.includes('const n121 ') && t.includes('121 | const n122'));
+    await send('\x0b', 200);
+    await send('i', 400);
+    snap('no language server');
+    await send('\x1b', 200);
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

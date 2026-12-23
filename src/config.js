@@ -13,6 +13,7 @@ export const DEFAULTS = {
   keys: { terminal: 't', window: 'w', explorer: 'e', open: 'o', search: 'f', git: 'g', palette: 'p', detach: 'd', quit: 'q' },
   tabSize: 4,
   insertSpaces: true,
+  jumpLines: 20, // how far Alt+PgUp / PgDn move
   panelHeight: 0.4,
   sidebar: true,
   sidebarWidth: null,
@@ -64,6 +65,9 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   "tabSize": 4,
   "insertSpaces": true,
 
+  // Lines Alt+PgUp / Alt+PgDn move at a time. Ctrl+G takes +50 or -100 too.
+  "jumpLines": 20,
+
   // Layout
   "panelHeight": 0.4,   // terminal panel share of the height, 0.15 to 0.85
   "sidebar": true,      // show the explorer when Asciide starts
@@ -77,7 +81,8 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // to use your terminal app's own selection instead. false turns it off.
   // "mouse": true,
 
-  // Your own key bindings: key -> command, or null to free a key. F1, then
+  // Your own key bindings. Easiest: F1, then "Settings: Change keys", which
+  // writes them here. By hand: key -> command, or null to free a key. F1, then
   // "Help: List all key bindings" shows every key and command. Two keys
   // pressed one after the other work too: "ctrl+k ctrl+d".
   // "keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null },
@@ -219,6 +224,8 @@ export function normalize(raw) {
     else warn.push(`"${k}" must be a number from ${lo} to ${hi}${nullable ? ', or null' : ''}`);
   };
   num('tabSize', 1, 16);
+  num('jumpLines', 1, 10000);
+  cfg.jumpLines = Math.round(cfg.jumpLines);
   num('panelHeight', 0.15, 0.85);
   num('sidebarWidth', 12, 120, true);
   num('scrollback', 0, 200000);
@@ -304,20 +311,18 @@ export function ensureConfigFile(file = configPath()) {
   return true;
 }
 
-// Settings text with one top-level value set, everything else (comments, order,
-// line ends) left as it is. Throws when the text is not valid to begin with.
-export function setValue(text, key, value) {
+// Where the value of a top-level key stands in the text: `found` is
+// [start, end], or null. Throws when the text is not valid to begin with.
+function locate(text, key) {
   parseJsonc(text);
   const clean = stripJsonc(text);
-  const val = JSON.stringify(value);
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  if (!clean.trim()) return `${text}${text && !/\n$/.test(text) ? eol : ''}{${eol}  ${JSON.stringify(key)}: ${val}${eol}}${eol}`;
   const open = clean.indexOf('{');
+  let found = null;
+  if (!clean.trim()) return { clean, open, found };
   if (open < 0 || clean.slice(0, open).trim()) throw new Error('the file must hold one { ... } object');
   let depth = 0;
   let name = null; // the last string seen at the top level
   let from = -1; // where the value of `key` starts
-  let found = null;
   for (let i = open; i < clean.length; i++) {
     const c = clean[i];
     if (c === '"') {
@@ -336,19 +341,40 @@ export function setValue(text, key, value) {
       if (c !== ',') depth--;
     }
   }
+  return { clean, open, found };
+}
+
+// Settings text with one top-level value set, everything else (comments, order,
+// line ends) left as it is. Throws when the text is not valid to begin with.
+export function setValue(text, key, value, indent = '  ') {
+  const { clean, open, found } = locate(text, key);
+  const val = JSON.stringify(value);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!clean.trim()) return `${text}${text && !/\n$/.test(text) ? eol : ''}{${eol}  ${JSON.stringify(key)}: ${val}${eol}}${eol}`;
   if (found) return text.slice(0, found[0]) + val + text.slice(found[1]);
   // Not there yet: add it as the first setting, after a comment beside the "{".
   const empty = !clean.slice(open + 1, clean.lastIndexOf('}')).trim();
   const len = /^[^\r\n]*/.exec(text.slice(open + 1))[0].length;
   const line = clean.slice(open + 1, open + 1 + len);
   const at = line.trim() ? open + 1 : open + 1 + line.length;
-  return `${text.slice(0, at)}${eol}  ${JSON.stringify(key)}: ${val}${empty ? '' : ','}${line.trim() ? eol : ''}${text.slice(at)}`;
+  return `${text.slice(0, at)}${eol}${indent}${JSON.stringify(key)}: ${val}${empty ? '' : ','}${line.trim() ? eol : ''}${text.slice(at)}`;
 }
 
-// Change one setting in the settings file, creating the file if needed.
-export function saveValue(key, value, file = configPath()) {
+// The same for a value inside an object: "keybindings" > "ctrl+d".
+export function setIn(text, key, sub, value) {
+  if (!locate(text, key).found) text = setValue(text, key, {});
+  const [a, b] = locate(text, key).found;
+  const inner = text.slice(a, b);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  if (!inner.startsWith('{')) throw new Error(`"${key}" must be { ... }`);
+  const now = /^\{\s*\}$/.test(inner) ? `{${eol}    ${JSON.stringify(sub)}: ${JSON.stringify(value)}${eol}  }` : setValue(inner, sub, value, '    ');
+  return text.slice(0, a) + now + text.slice(b);
+}
+
+// Change the settings file with edit(text) -> text, creating it if needed.
+export function saveEdit(edit, file = configPath()) {
   ensureConfigFile(file);
-  const text = setValue(fs.readFileSync(file, 'utf8'), key, value);
+  const text = edit(fs.readFileSync(file, 'utf8'));
   fs.writeFileSync(file, text);
   return text;
 }

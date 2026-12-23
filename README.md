@@ -101,7 +101,9 @@ command palette, where *Help: List all key bindings* has the full list.
 | `Alt+Left` / `Right` | move between sidebar, editor and split halves |
 
 **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Ctrl+C` / `X` /
-`V` copy, cut and paste, `Ctrl+F` find, `Ctrl+G` go to line, `Alt+Up` / `Down`
+`V` copy, cut and paste, `Ctrl+F` find, `Ctrl+G` go to line (`+50` or `-50` moves that
+far), `Alt+PgUp` / `PgDn` move 20 lines (`"jumpLines"` in the settings; with `Shift`
+they select), `Alt+Up` / `Down`
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
 `Ctrl+/` comment or uncomment, `Ctrl+K` `Ctrl+C` comment and `Ctrl+K` `Ctrl+U`
 uncomment the selected lines (plain `C` and `U` work too), `Ctrl+D` select the
@@ -294,7 +296,7 @@ pwnls not on your `PATH`? Set `"pwnls": ["python", "/path/to/pwnls.py"]`.
 `F1`, then *Settings: Open settings file*. It lives at
 `~/.config/asciide/config.json`, explains each option, and applies when you
 save: shell, colour theme, tab size, layout, hidden folders, language servers and
-your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
+keys. For example:
 
 ```jsonc
 {
@@ -303,6 +305,15 @@ your own keys (a key, or two in a row such as `ctrl+k ctrl+d`). For example:
   "keybindings": { "ctrl+shift+d": "editor.copyLineDown", "alt+up": null }
 }
 ```
+
+### Your own keys
+
+`F1`, then *Settings: Change keys* (or `Ctrl+K` `Ctrl+S` outside a shell) lists
+every command with its keys. `Enter` on one, press the new key (or two in a
+row, such as `Ctrl+K` then `M`), and `Enter` again. Asciide says when the key is already
+taken, and saves the change in the settings file. `Delete` leaves the command
+without a key, `Backspace` gives it back its original ones, and the last line of
+the list does that for all of them.
 
 ### Colour themes
 

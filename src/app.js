@@ -11,7 +11,7 @@ import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
-import { configPath, ensureConfigFile, loadConfig, saveValue, setValue } from './config.js';
+import { configPath, ensureConfigFile, loadConfig, normalize, parseJsonc, saveEdit, setValue } from './config.js';
 import { setHidden } from './explorer.js';
 import { Palette } from './palette.js';
 import { LineInput } from './lineinput.js';
@@ -24,9 +24,10 @@ import * as refs from './refs.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
 import { DIFF_LANG } from './highlight.js';
-import { COMMANDS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, pairsFrom, startsPair } from './keybindings.js';
+import * as keys from './keys.js';
+import { COMMANDS, DEFAULT_BINDINGS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
-import { DEFAULT_SERVERS, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId } from './lsp.js';
+import { DEFAULT_SERVERS, HOW_TO, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId } from './lsp.js';
 import { listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
@@ -118,8 +119,9 @@ Editing (VS Code keys)
                      too, and typing then changes them all. Esc: one again
   Ctrl+F2            select every match at once (Ctrl+Shift+L too, where the
                      terminal sends it)
-  F1 > "Help: List all key bindings" shows every key; change any of them
-  with "keybindings" in the settings file.
+  F1 > "Help: List all key bindings" shows every key. To change one:
+  F1 > "Settings: Change keys" (Ctrl+K Ctrl+S outside a shell), Enter on the
+  command, press the new key, Enter.
 
 Mouse
   Click to focus a pane, place the cursor or open a file. Double-click
@@ -227,7 +229,8 @@ Editor windows
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
   Ctrl+Shift+Up/Down select 5 lines at a time    Shift+PgUp/PgDn a page
   Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
-  Ctrl+G go to line (line or line:col)
+  Ctrl+G go to line (line or line:col), or +50 / -50 to move that far
+  Alt+PgUp/PgDn 20 lines ("jumpLines" in the settings); with Shift selects
   Ctrl+Left/Right by word    Ctrl+Home/End top/bottom    PgUp/PgDn page
   Copy also goes to your computer's clipboard (OSC 52), even over SSH.
 
@@ -667,6 +670,7 @@ export class App {
       case 'view.commandPalette': return void (this.palette = new Palette(this.commands()));
       case 'view.theme': return this.chooseTheme();
       case 'view.keys': return this.showKeys();
+      case 'view.changeKeys': return keys.open(this);
       case 'view.next':
       case 'view.previous': {
         const dir = name === 'view.next' ? 1 : -1;
@@ -693,6 +697,12 @@ export class App {
       case 'editor.selectAllMatches': return ed((x) => x.selectAllMatches());
       case 'editor.selectUp': return ed((x) => x.selectRows(-5));
       case 'editor.selectDown': return ed((x) => x.selectRows(5));
+      case 'editor.jumpUp':
+      case 'editor.jumpDown':
+      case 'editor.jumpSelectUp':
+      case 'editor.jumpSelectDown':
+        this.comp = null;
+        return ed((x) => x.jump(name.endsWith('Up') ? -this.cfg.jumpLines : this.cfg.jumpLines, this.editorPageH(), name.includes('Select')));
       case 'editor.format':
         if (this.focus !== 'editor' || !d) return this.flash('Shift+Alt+F formats a file: go to the editor first   (Alt+F searches)');
         return this.format(d);
@@ -714,16 +724,16 @@ export class App {
     const P = 'Alt+';
     const rows = [];
     const add = (key, what) => rows.push(`  ${key.padEnd(22)} ${what}`);
-    rows.push('Asciide keys', '============', '', 'Global (change the letters with "keys" in the settings file)');
+    rows.push('Asciide keys', '============', '', 'Change any of these: F1 > "Settings: Change keys"', '', 'Global');
     for (const [l, what] of Object.entries(this.prefix).sort((x, y) => x[1].localeCompare(y[1]))) {
       add(`${P}${l.toUpperCase()}${what === 'terminal' || what === 'window' ? ' then 1-9' : ''}`, what);
     }
-    rows.push('', 'Key bindings (change them with "keybindings" in the settings file)');
+    rows.push('', 'Key bindings');
     const byKey = [...this.bindings.entries()].sort((x, y) => x[0].localeCompare(y[0]));
     for (const [key, cmds] of byKey) add(bindingLabel(key), cmds.map((c) => `${COMMANDS[c].label}  [${c}]`).join('  /  '));
     rows.push(
       '',
-      'Settings example:',
+      'By hand, in the settings file:',
       '  "keybindings": {',
       '    "ctrl+shift+d": "editor.copyLineDown",',
       '    "ctrl+k ctrl+d": "editor.copyLineDown",   (two keys, one after the other)',
@@ -1284,14 +1294,34 @@ export class App {
 
   // Ctrl+K Ctrl+I: the language server's information about the word.
   showHover(d) {
-    const s = this.lspFor(d);
-    if (!s) return this.flash('! needs a language server for this language (see F1 > Help)');
     const at = { cy: d.cy, cx: d.cx };
+    if (d.lang && !this.lsps.get(d.lang.id)) this.lsps.delete(d.lang.id); // installed since we looked?
+    const s = this.lspFor(d);
+    if (!s) return this.noServer(d, at);
     s.hover(d, d.cy, d.cx).then((text) => {
       if (this.curDoc() !== d || d.cy !== at.cy || d.cx !== at.cx) return;
       if (!text) return this.flash('nothing known about this');
       this.hover = { doc: d, ...at, text };
     }, (e) => this.flash(`! ${e.message}`)).finally(() => this.requestRender());
+  }
+
+  // Say what a language server is and how to get this language's.
+  noServer(d, at) {
+    const how = HOW_TO[d.lang?.id];
+    if (!how) return this.flash('Asciide knows no language server for this kind of file: "lsp" in the settings adds one');
+    if (this.cfg?.lsp === false) return this.flash('language servers are off in the settings ("lsp": false)');
+    const text = [
+      'No language server for this language found.',
+      '',
+      'It is a separate program that understands the code: it gives',
+      'information like this, errors as you type, better completions,',
+      'and a rename that reaches every file. To get it, in a terminal:',
+      '',
+      `  ${how}`,
+      '',
+      'Then press the same keys here again. Esc closes this.',
+    ].join('\n');
+    this.hover = { doc: d, ...at, text };
   }
 
   drawHover(c, area) {
@@ -1645,10 +1675,7 @@ export class App {
     editorPrefs.insertSpaces = cfg.insertSpaces;
     termPrefs.shell = cfg.shell;
     termPrefs.scrollback = cfg.scrollback;
-    this.prefix = Object.fromEntries(Object.entries(cfg.keys).map(([what, l]) => [l, what]));
-    const kb = buildBindings(cfg.keybindings);
-    this.bindings = kb.map;
-    warnings = [...warnings, ...kb.warnings];
+    warnings = [...warnings, ...this.applyKeys()];
     setHidden(cfg.exclude);
     setSkipped(cfg.exclude);
     this.panelRatio = cfg.panelHeight;
@@ -1661,6 +1688,13 @@ export class App {
     if (error) return `! ${error}`;
     if (warnings.length) return `! settings: ${warnings[0]}${warnings.length > 1 ? ` (and ${warnings.length - 1} more)` : ''}`;
     return first ? null : 'settings applied';
+  }
+
+  applyKeys() {
+    this.prefix = Object.fromEntries(Object.entries(this.cfg.keys).map(([what, l]) => [l, what]));
+    const kb = buildBindings(this.cfg.keybindings);
+    this.bindings = kb.map;
+    return kb.warnings;
   }
 
   // Show a theme (with the user's own colours on top), without saving it.
@@ -1688,26 +1722,39 @@ export class App {
   saveTheme(name) {
     this.setTheme(name);
     this.cfg.theme = name;
+    const err = this.editSettings((text) => setValue(text, 'theme', name));
+    this.flash(err ? `! theme ${name} is on, but not saved: ${err}` : `theme ${name} - saved in the settings`);
+  }
+
+  // Change the settings file with edit(text) -> text, and use the keys in it.
+  // Returns what went wrong, or null.
+  editSettings(edit) {
     const file = configPath();
-    let text;
-    try {
-      text = saveValue('theme', name, file);
-    } catch (e) {
-      return this.flash(`! theme ${name} is on, but not saved in ${file}: ${e.message}`);
-    }
     // The settings may be open in a window: keep it in step, unsaved edits too.
     const d = this.wins.find((w) => w?.file && path.resolve(w.file) === file);
+    let text;
+    let shown;
+    try {
+      if (d?.dirty) shown = edit(d.lines.join('\n'));
+    } catch (e) {
+      return `the settings window has an error in it: ${e.message}`;
+    }
+    try {
+      text = saveEdit(edit, file);
+    } catch (e) {
+      return `${file}: ${e.message}`;
+    }
     if (d) {
       const dirty = d.dirty;
-      try {
-        if (dirty) text = setValue(d.lines.join('\n'), 'theme', name);
-      } catch {
-        return this.flash(`! theme ${name} saved, but the settings window has an error in it: saving that undoes it`);
-      }
-      d.setText(text);
+      d.setText(shown ?? text);
       d.dirty = dirty;
+      d.movedOn(); // our own change is not news
     }
-    this.flash(`theme ${name} - saved in the settings`);
+    const { cfg } = normalize(parseJsonc(text));
+    this.cfg.keys = cfg.keys;
+    this.cfg.keybindings = cfg.keybindings;
+    this.applyKeys();
+    return null;
   }
 
   openSettings() {
@@ -1976,10 +2023,12 @@ export class App {
     if (!d) return;
     this.askText({
       label: 'go to line',
-      hint: `1-${d.lines.length}, or line:col`,
+      hint: `1-${d.lines.length}, line:col, or +50 / -50 from here`,
       onSubmit: (v) => {
+        const by = v.trim().match(/^[+-]\d+$/);
+        if (by) return d.jump(Number(by[0]), this.editorPageH());
         const m = v.trim().match(/^(\d+)(?:[:,](\d+))?$/);
-        if (!m) return this.flash('! type a line number, like 42 or 42:7');
+        if (!m) return this.flash('! type a line number, like 42 or 42:7, or +50 / -50 to move that far');
         d.gotoLine(Number(m[1]), m[2] ? Number(m[2]) : 1);
       },
     });
@@ -2300,7 +2349,17 @@ export class App {
     });
   }
 
+  // The palette's list. A key in it that the user changed shows as it is now.
   commands() {
+    return this.commandList().map((it) => {
+      const id = normalizeKey(it.keys);
+      const cmd = Object.hasOwn(DEFAULT_BINDINGS, id) ? DEFAULT_BINDINGS[id][0] : null;
+      if (!cmd || this.bindings.get(id)?.includes(cmd)) return it;
+      return { ...it, keys: keys.keysOf(this.bindings, cmd).map(bindingLabel)[0] || '' };
+    });
+  }
+
+  commandList() {
     const P = 'Alt+';
     const [Tk, Wk] = [this.key('terminal'), this.key('window')];
     return [
@@ -2363,6 +2422,7 @@ export class App {
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
       { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
+      { label: 'Settings: Change keys', keys: 'Ctrl+K Ctrl+S', run: () => keys.open(this) },
       { label: 'Settings: Choose colour theme', keys: 'Ctrl+K Ctrl+T', run: () => this.chooseTheme() },
       { label: 'Settings: Reload settings', keys: '', run: () => this.reloadSettings() },
       { label: 'Asciide: Detach (keep everything running)', keys: `${P}${this.key('detach')}`, run: () => this.detach() },

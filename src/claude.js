@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { findExecutable } from './lsp.js';
 import { quote } from './run.js';
@@ -8,12 +10,15 @@ import { saveAll } from './runner.js';
 // prompt. The user writes the question, sends it, and answers what Claude Code
 // asks before it changes a file. Logins and requests are Claude Code's own.
 
+const WSL = process.env.WSL_DISTRO_NAME;
 const INSTALL = 'https://code.claude.com/docs/en/setup';
 
 // The command line, or null when it is not installed.
 export function command(setting) {
   if (Array.isArray(setting)) return setting.map((s) => quote(s)).join(' ');
-  const exe = findExecutable('claude');
+  const own = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
+  // Its installer puts it there; a session older than that has no such PATH.
+  const exe = findExecutable('claude') || (fs.existsSync(own) ? own : null);
   return exe && quote(exe);
 }
 
@@ -45,7 +50,7 @@ function pane(app) {
   }
   if (app.cfg?.claude === false) return app.flash('! Claude Code is turned off in the settings ("claude": false)'), null;
   const cmd = command(app.cfg?.claude);
-  if (!cmd) return app.flash(`! Claude Code is not installed: ${INSTALL}`, 10000), null;
+  if (!cmd) return app.flash(`! Claude Code is not installed ${WSL ? `in ${WSL} (the one in Windows does not count)` : 'here'}: ${INSTALL}`, 10000), null;
   app.newTerminal(undefined, null, { id: 'claude', name: 'claude', cmd });
   return paneOf(app);
 }

@@ -289,6 +289,14 @@ export class Doc {
     this.moveV(n);
   }
 
+  // Move n lines at once, the text along with the cursor.
+  jump(n, pageH, select = false) {
+    if (select) this.anchor ??= { cy: this.cy, cx: this.cx };
+    else this.anchor = null;
+    this.top = clamp(this.top + n, 0, Math.max(0, this.lines.length - pageH));
+    this.moveV(n);
+  }
+
   // ------------------------------------------------------- several cursors
 
   // Every cursor, the main one last: { anchor, cy, cx, want }.
@@ -821,8 +829,8 @@ export class Doc {
           break;
         case 'home': this.home(); break;
         case 'end': this.setX(this.line().length); break;
-        case 'pageup': this.top = Math.max(0, this.top - (pageH - 1)); this.moveV(-(pageH - 1)); break;
-        case 'pagedown': this.top = Math.min(Math.max(0, this.lines.length - pageH), this.top + (pageH - 1)); this.moveV(pageH - 1); break;
+        case 'pageup': this.jump(1 - pageH, pageH, k.shift); break;
+        case 'pagedown': this.jump(pageH - 1, pageH, k.shift); break;
         case 'enter': this.newline(); break;
         case 'backspace': this.backspace(); break;
         case 'delete': this.del(); break;

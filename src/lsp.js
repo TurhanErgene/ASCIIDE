@@ -7,6 +7,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
+// What to do when none of them is installed.
+export const HOW_TO = {
+  py: 'npm install -g pyright',
+  js: 'npm install -g typescript-language-server typescript@5',
+  c: `install clangd${process.platform === 'linux' ? ', on Debian or Ubuntu: sudo apt install clangd' : ' (it comes with LLVM)'}`,
+  verilog: 'install Verible: https://github.com/chipsalliance/verible',
+};
+
 // Language (highlight.js id) -> servers to try, first one installed wins.
 export const DEFAULT_SERVERS = {
   py: [['pyright-langserver', '--stdio'], ['basedpyright-langserver', '--stdio'], ['pylsp']],
