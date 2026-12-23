@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { Doc } from './editor.js';
-import { gitAsync, untrusted } from './git.js';
+import { gitAsync, topFolder, untrusted } from './git.js';
 import { askTrust } from './gitops.js';
 import { DIFF_LANG } from './highlight.js';
 import { Palette } from './palette.js';
@@ -93,7 +93,7 @@ export async function fileLog(app, file) {
   const top = await gitAsync(cwd, ['rev-parse', '--show-toplevel']);
   if (distrusted(app, top.err, () => fileLog(app, file))) return;
   if (!top.ok) return app.flash(`! ${/not a git repository/i.test(top.err) ? 'not in a git repository' : first(top.err)}`), app.requestRender();
-  const root = path.resolve(top.out.trim());
+  const root = topFolder(cwd, top.out);
   return list(app, cwd, ['--follow', '--name-only', '--', path.basename(file)], `HISTORY OF ${path.basename(file)}`, (c) => show(app, root, c.hash, c.file));
 }
 

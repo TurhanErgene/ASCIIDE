@@ -28,6 +28,21 @@ export function gitAsync(cwd, args, timeout = 120000, input = null) {
   });
 }
 
+// Git names the top folder of a repository by its real path. Opened through a
+// link (on a Mac all of /tmp and /var is one), ours is spelled otherwise, and
+// files must be named our way to be found in the tree and the windows.
+export function topFolder(cwd, top) {
+  top = path.resolve(top.trim());
+  try {
+    const real = fs.realpathSync.native;
+    const ours = path.resolve(cwd, path.relative(real(cwd), real(top)));
+    if (real(ours) === real(top)) return ours; // not so for a link into the repository
+  } catch {
+    /* not there any more */
+  }
+  return top;
+}
+
 // Git refuses a repository that another user owns (from Windows, all those in
 // WSL) until the user says it is fine. Returns the name git wants in its list
 // of trusted folders, or null when something else is wrong.
@@ -198,7 +213,7 @@ export class GitView {
       this.error = /not a git repository/i.test(top.err) ? 'not a git repository' : this.distrust ? 'git does not trust this folder' : top.err.split('\n')[0];
       return;
     }
-    this.root = path.resolve(top.out.trim());
+    this.root = topFolder(this.cwd, top.out);
     const s = git(this.root, ['status', '--porcelain=v1', '-b', '-z', '--untracked-files=all']);
     if (!s.ok) {
       this.error = s.err.split('\n')[0];

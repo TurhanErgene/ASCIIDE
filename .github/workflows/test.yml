@@ -28,4 +28,5 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      - run: npm install -g pyright # F12 and rename use it
       - run: node test/screens.mjs

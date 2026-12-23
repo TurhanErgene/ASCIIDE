@@ -210,3 +210,34 @@ test('Ctrl+K H without a file says what is missing', () => {
   w.press('\x0b', 'j');
   assert.match(w.say(), /nothing bound to that/);
 });
+
+test('a folder opened through a link: files are named the way it was opened', async () => {
+  const { GitView, topFolder } = await import('../src/git.js');
+  const w = world();
+  fs.mkdirSync(path.join(w.dir, 'sub'));
+  w.put('sub/a.txt', 'one\n');
+  w.commit('first');
+  w.put('sub/a.txt', 'two\n');
+  const at = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-link-')));
+  const link = path.join(at, 'link');
+  fs.symlinkSync(w.dir, link, 'junction');
+  for (const cwd of [link, path.join(link, 'sub')]) {
+    const v = new GitView(cwd);
+    v.refresh();
+    assert.equal(v.root, link);
+    assert.equal(v.abs(v.files()[0]), path.join(link, 'sub', 'a.txt'));
+  }
+  // A link into the middle of a repository has no spelling of its own for the top.
+  const mid = path.join(at, 'mid');
+  fs.symlinkSync(path.join(w.dir, 'sub'), mid, 'junction');
+  assert.equal(topFolder(mid, w.dir), w.dir);
+  assert.equal(topFolder(w.dir, w.dir), w.dir);
+});
+
+test('the title keeps the folder and the branch when the computer has a long name', () => {
+  const w = world();
+  w.app.who = `ada@${'x'.repeat(70)}  ~/code/orbits`;
+  assert.match(w.draw()[0], /~\/code\/orbits {2}git:main/);
+  w.app.who = `ada@mac  ~/${'long/'.repeat(30)}`;
+  assert.match(w.draw()[0], /git:main/);
+});

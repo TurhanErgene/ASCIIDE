@@ -116,7 +116,7 @@ test('session names are safe for sockets and pipes', () => {
   assert.equal(cleanName('My Project!'), 'My-Project');
   assert.equal(cleanName('../../etc'), 'etc');
   assert.equal(cleanName(''), 'main');
-  assert.equal(cleanName('x'.repeat(80)).length, 40);
+  assert.equal(cleanName('x'.repeat(80)).length, process.platform === 'darwin' ? 30 : 40);
 });
 
 test('session messages survive being split across packets', () => {

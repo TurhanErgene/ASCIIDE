@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import pty from '@lydell/node-pty';
 import xterm from '@xterm/headless';
+import { findExecutable } from '../src/lsp.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -534,14 +535,15 @@ const scenarios = {
     await send(keys.down + keys.down, 300);
     await send(f12, 8000);
     snap('after F12 on greet');
-    const server = !/no definition|open files/.test(screen().join('\n'));
-    expect('F12 opens b.py at the definition', (t) => t.includes('b.py') && /def greet\(name\)/.test(t));
+    const server = !!findExecutable('pyright-langserver') || !!findExecutable('basedpyright-langserver') || !!findExecutable('pylsp');
+    if (server) expect('F12 opens b.py at the definition', (t) => t.includes('b.py') && /def greet\(name\)/.test(t));
     await send(shiftF12, 1000);
     expect('Shift+F12 comes back to a.py', (t) => /\[\d:a\.py/.test(t) || t.includes('a.py ['));
     await send('\x0b', 200);
     await send('i', 4000);
     snap('after Ctrl+K I');
     if (server) expect('Ctrl+K I shows the docstring', (t) => t.includes('Say hi to someone'));
+    else expect('Ctrl+K I says how to get a server', (t) => t.includes('npm install -g pyright'));
     await send(keys.esc, 300);
     await send('\x10', 600); // Ctrl+P: open c.lua
     await type('c.lua', 400);

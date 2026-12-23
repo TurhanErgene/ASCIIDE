@@ -290,7 +290,7 @@ function whoLabel(cwd) {
   const home = os.homedir();
   const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
   const dir = home && norm(cwd).startsWith(norm(home)) ? '~' + cwd.slice(home.length) : cwd;
-  return `${user}@${os.hostname()}  ${dir.replace(/\\/g, '/')}`;
+  return `${user}@${os.hostname().replace(/\.(local|lan|home|localdomain)$/i, '')}  ${dir.replace(/\\/g, '/')}`;
 }
 
 export class App {
@@ -2554,7 +2554,11 @@ export class App {
     const git = this.branch.name ? `  git:${this.branch.name}` : '';
     const room = W - x - 3;
     if (room > 8) {
-      const r = truncate(this.who + git, room) + ' ';
+      // Tight: first the user and computer go, then the end of the folder.
+      let who = this.who;
+      if (strWidth(who + git) > room) who = who.slice(who.indexOf('  ') + 2);
+      if (room - strWidth(git) > 8) who = truncate(who, room - strWidth(git));
+      const r = truncate(who + git, room) + ' ';
       s.text(W - strWidth(r), 0, r, T.barDim);
     }
   }
