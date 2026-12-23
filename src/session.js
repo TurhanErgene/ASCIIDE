@@ -27,9 +27,11 @@ function userName() {
   }
 }
 
-// A session name safe for file and pipe names.
+// A session name safe for file and pipe names. A Mac takes no socket path over
+// 103 bytes, and its folder for temporary files is some 50 of them.
+const NAME_MAX = process.platform === 'darwin' ? 30 : 40;
 export function cleanName(s) {
-  const n = String(s || '').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 40);
+  const n = String(s || '').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, NAME_MAX);
   return n || 'main';
 }
 

@@ -23,6 +23,7 @@ import * as runner from './runner.js';
 import * as refs from './refs.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
+import { pbcopy, usesPbcopy } from './pasteboard.js';
 import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
 import { COMMANDS, DEFAULT_BINDINGS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
@@ -1847,6 +1848,7 @@ export class App {
   setClipboard(text, line = false) {
     this.clip = { text, line };
     if (text.length < 100000) this.output.write(`\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
+    if (usesPbcopy()) pbcopy(text);
   }
 
   quickOpen() {

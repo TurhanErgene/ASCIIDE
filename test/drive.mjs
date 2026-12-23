@@ -444,6 +444,7 @@ const scenarios = {
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '7-copy.json'));
     await send('y', 400);
     expect('y copies the selection', (t) => t.includes('copied 14 characters'));
+    if (process.platform === 'darwin') expect('into the Mac clipboard too', () => execFileSync('pbpaste', { encoding: 'utf8' }) === 'copy-me-please');
     expect('and leaves copy mode', (t) => !t.includes('COPY MODE'));
     await send(keys.altQ, 300);
     await send('y', 1500);
