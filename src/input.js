@@ -226,3 +226,12 @@ export function encodeForPty(k, { appCursor = false } = {}) {
   if (k.name === 'backspace' && !k.alt && process.platform === 'win32') return '\x7f';
   return k.raw;
 }
+
+// What Option types on a Mac with the letters of our Alt keys (t w e o f g p d q),
+// while the terminal does not send it as Alt.
+export const OPTION_SIGNS = new Set('†∑´øƒ©π∂œ');
+
+// Where that is switched on in the terminal app we run in.
+export const optionSetting = () => process.env.TERM_PROGRAM === 'iTerm.app'
+  ? 'Settings > Profiles > Keys > Left Option key: Esc+'
+  : 'Terminal > Settings > Profiles > Keyboard > Use Option as Meta key';

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Screen } from './screen.js';
-import { createInputParser, encodeForPty, keyLabel } from './input.js';
+import { createInputParser, encodeForPty, keyLabel, OPTION_SIGNS, optionSetting } from './input.js';
 import { T, hasTruecolor, setColors } from './theme.js';
 import { THEMES } from './themes.js';
 import { box, inner, tabs } from './ui.js';
@@ -297,10 +297,6 @@ function splitRects(r, sp, minW) {
 }
 const ED_MIN = 24;
 const TERM_MIN = 20;
-
-// What Option types on a Mac with the letters of our Alt keys (t w e o f g p d q),
-// while the terminal does not send it as Alt.
-const OPTION_SIGNS = new Set('†∑´øƒ©π∂œ');
 
 // Markup for key hints in the status bar: K('x') renders highlighted.
 const K = (s) => `\u0001${s}\u0002`;
@@ -649,8 +645,7 @@ export class App {
   optionHint(k) {
     if (this.toldOption || !OPTION_SIGNS.has(k.ch) || k.ctrl || k.alt) return;
     this.toldOption = true;
-    const how = process.env.TERM_PROGRAM === 'iTerm.app' ? 'Settings > Profiles > Keys > Left Option key: Esc+' : 'Terminal > Settings > Profiles > Keyboard > Use Option as Meta key';
-    this.flash(`Option should work as Alt here: ${how}`, 15000);
+    this.flash(`Option should work as Alt here: ${optionSetting()}`, 15000);
   }
 
   // VS Code's keys, where they get through a terminal. Ctrl+B and Ctrl+J work

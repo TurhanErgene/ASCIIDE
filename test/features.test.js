@@ -179,6 +179,8 @@ test('key test sorts keys into arrived, changed and missing', () => {
   for (let i = 3; i < 9; i++) feed('\x1b' + 'ofgpdq'[i - 3]);
   feed('\x14'); // Ctrl+Shift+T arrives as plain Ctrl+T
   feed('x'); // Ctrl+Shift+E arrives as something else
+  assert.match(t.render(80, 24), /Press:  Ctrl\+Shift\+E[^]*arrived as X/, 'a wrong key does not move on');
+  feed('\r'); // that is how it arrives
   const r = t.report();
   assert.match(r, /Reach Asciide \(8\): Alt\+T  Alt\+W  Alt\+O/);
   assert.match(r, /Never arrive \(1\)[^\n]*\n  Alt\+E/);
@@ -187,6 +189,12 @@ test('key test sorts keys into arrived, changed and missing', () => {
   assert.match(t.render(80, 24), /Press:  Ctrl\+Shift\+O/);
   feed('q');
   assert.ok(t.done);
+
+  const mac = new KeyTest();
+  mac.onKey(parseOne('†', true).key);
+  assert.match(mac.render(100, 24), /Press:  Alt\+T[^]*Option typed †[^]*Option/);
+  mac.onKey(parseOne('\x1bt', true).key);
+  assert.match(mac.render(100, 24), /Press:  Alt\+W[^]*\[ok\] Alt\+T/);
 });
 
 import { sessionFor } from '../src/main.js';

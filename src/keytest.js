@@ -2,7 +2,7 @@
 // ones reach it unchanged, which arrive as something else, and which never
 // arrive (taken by the terminal app, or not sent at all). Run it in a new
 // terminal app before relying on Asciide there.
-import { createInputParser, keyLabel } from './input.js';
+import { createInputParser, keyLabel, OPTION_SIGNS, optionSetting } from './input.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
 const is = (name, { ctrl = false, alt = false, shift = false } = {}) => (k) =>
@@ -81,6 +81,7 @@ export class KeyTest {
     this.i = 0;
     this.results = []; // { label, use, status: 'ok' | 'other' | 'none', got }
     this.last = '';
+    this.wrong = null; // { got, sign }: another key than the one asked for came
   }
 
   get done() {
@@ -95,9 +96,15 @@ export class KeyTest {
     // The legacy control byte for Ctrl+Shift+X is the same as for Ctrl+X.
     const legacyMatch = k.legacy && k.ctrl && test({ ...k, shift: true });
     if (test(k)) this.results.push({ label, use, status: 'ok', got: describe(k) });
-    else if (k.name === 'enter' && !k.ctrl && !k.alt && !k.shift) this.results.push({ label, use, status: 'none' });
+    else if (legacyMatch) this.results.push({ label, use, status: 'legacy', got: describe(k) });
+    else if (k.name === 'enter' && !k.ctrl && !k.alt && !k.shift) this.results.push(this.wrong ? { label, use, status: 'other', got: this.wrong.got } : { label, use, status: 'none' });
     else if (k.name === 'q' && !k.ctrl && !k.alt) return (this.i = this.steps.length), true;
-    else this.results.push({ label, use, status: legacyMatch ? 'legacy' : 'other', got: describe(k) });
+    else {
+      // A slip of the finger or a changed key: only the person knows, so stay.
+      this.wrong = { got: describe(k), sign: OPTION_SIGNS.has(k.ch) && !k.ctrl && !k.alt && label.includes('Alt+') };
+      return false;
+    }
+    this.wrong = null;
     this.i++;
     return this.done;
   }
@@ -119,20 +126,28 @@ export class KeyTest {
   render(cols, rows) {
     const out = [];
     const w = Math.max(40, Math.min(cols, 100));
-    out.push(` Asciide key test${`step ${Math.min(this.i + 1, this.steps.length)} of ${this.steps.length}`.padStart(w - 14)}`);
+    out.push(` Asciide key test${`step ${Math.min(this.i + 1, this.steps.length)} of ${this.steps.length}`.padStart(w - 18)}`);
     out.push('');
     if (!this.done) {
       const [label, , use, risky] = this.steps[this.i];
       out.push(`   Press:  ${label}`);
       out.push(`           (${use})`);
       out.push('');
-      if (risky) out.push('   Careful: in many terminal apps this key closes a tab or the app. Enter skips it.');
+      if (this.wrong?.sign) {
+        out.push(`   Option typed ${this.wrong.got}: your terminal does not send Option as Alt yet. Switch it on:`);
+        out.push(`   ${optionSetting()}`);
+        out.push(`   Then press ${label} again, or Enter to go on without it.`);
+      } else if (this.wrong) {
+        out.push(`   That arrived as ${this.wrong.got}, not ${label}. Pressed another key? Try again.`);
+        out.push(`   If you did press ${label}, press Enter: your terminal changes it.`);
+      } else if (risky) out.push('   Careful: in many terminal apps this key closes a tab or the app. Enter skips it.');
       else out.push('   Nothing happens? Press Enter to mark it as not arriving.');
       out.push('   If your terminal app reacts itself (a tab opens or closes, a menu shows),');
       out.push('   come back here and press Enter.            q stops the test early.');
     }
     out.push('');
     out.push(` ${'-'.repeat(w - 2)}`);
+    out.push(' [ok] works   [~~] arrives as another key   [--] never arrives');
     const mark = { ok: '[ok]', legacy: '[~~]', other: '[~~]', none: '[--]' };
     const cells = this.results.map((r) => `${mark[r.status]} ${r.label}`);
     const cw = 22;
