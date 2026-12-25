@@ -1024,3 +1024,30 @@ test('git marks in the file tree: letters on files, * on folders, gone after a c
   clearInterval(app.watchTimer);
   clearInterval(sub.watchTimer);
 });
+
+test('closing a terminal asks when something runs in it', () => {
+  const app = makeApp('legacy');
+  const t = app.curTerm();
+  t.running = 'Claude Code';
+  press(app, '\x1bt', 'x');
+  assert.match(app.prompt.text, /Claude Code is running in terminal 1/);
+  press(app, 'n');
+  assert.ok(app.terms.includes(t) && !app.prompt);
+  press(app, '\x1bt', 'x', 'y');
+  assert.ok(!app.terms.includes(t) && !app.prompt);
+  press(app, '\x1bt', 'x');
+  assert.ok(!app.prompt && !app.terms.some(Boolean), 'a shell at its prompt just closes');
+});
+
+test('Claude Code waiting in another terminal: marked until the user goes there', () => {
+  const app = makeApp('legacy');
+  app.attached = true;
+  app.claudeWaits(app.terms[0]);
+  assert.ok(!app.terms[0].waiting, 'the user is looking at it');
+  app.claudeWaits(app.terms[1]);
+  assert.match(app.note.text, /terminal 2 is done or has a question/);
+  assert.equal(app.termLabel(app.terms[1]), 'two (!)');
+  app.selectTerminal(1);
+  app.renderNow();
+  assert.equal(app.termLabel(app.terms[1]), 'two');
+});

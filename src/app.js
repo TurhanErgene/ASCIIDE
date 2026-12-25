@@ -178,9 +178,12 @@ Claude Code
                  the question and press Enter; nothing is sent before that.
                  It asks before it changes a file, and open windows show the
                  change. Unsaved files are saved first. It must be installed.
+                 When it is done or asks something while you are elsewhere,
+                 the status bar says so and its tab shows (!).
 
   {terminal}  then 1-9    go to terminal N (an empty slot starts a new shell)
-     then n      new terminal          then x    close terminal
+     then n      new terminal          then x    close terminal (asks if
+                                       something runs in it)
      then m      maximize panel        then h    show / hide panel
      then < >    previous / next       then t    focus terminal
      then + -    taller / shorter panel
@@ -1561,6 +1564,7 @@ export class App {
         tool,
         onUpdate: () => this.requestRender(),
         onExit: (s, code) => this.onTermExit(s, code),
+        onWaiting: (s) => this.claudeWaits(s),
       });
     } catch (e) {
       return this.flash(`! could not start ${(run || tool)?.name || 'a shell'}: ${e.message}`);
@@ -1615,12 +1619,37 @@ export class App {
   closeTerminal() {
     const t = this.curTerm();
     if (!t) return this.flash('no terminal to close');
-    this.terms[this.termIdx] = null;
+    const what = t.running;
+    if (!what) return this.dropTerminal(t);
+    this.ask(`${what} is running in terminal ${this.termIdx + 1}. Close it anyway?   y yes   n no`, (k) => {
+      if (k.name === 'y' && !k.ctrl && !k.alt) this.dropTerminal(t);
+      return ['y', 'n', 'escape'].includes(k.name);
+    });
+  }
+
+  dropTerminal(t) {
+    const i = this.terms.indexOf(t);
+    if (i < 0) return; // it ended by itself meanwhile
+    const current = i === this.termIdx;
+    this.terms[i] = null;
     t.dispose();
-    const i = this.termIdx;
     this.flash(`terminal ${i + 1} closed`);
-    this.pickTerminal();
+    if (current) this.pickTerminal();
     this.compactTerms(i);
+  }
+
+  // Claude Code stopped working in a terminal the user is not in: mark its tab
+  // until they go there, and say so.
+  claudeWaits(t) {
+    const i = this.terms.indexOf(t);
+    if (i < 0 || (this.attached && this.focus === 'terminal' && t === this.curTerm())) return;
+    t.waiting = true;
+    this.flash(`Claude Code in terminal ${i + 1} is done or has a question   Alt+${this.key('terminal')} then ${i + 1} goes there`, 10000);
+    this.requestRender();
+  }
+
+  termLabel(t) {
+    return t.label + (t.waiting ? ' (!)' : '');
   }
 
   // Close the gap a closed terminal left: 3 becomes 2, and so on.
@@ -2759,8 +2788,9 @@ export class App {
   drawTermPane(r, idx, f) {
     box(this.scr, r, f);
     const items = [];
+    if (f && this.attached && this.terms[idx]) this.terms[idx].waiting = false; // the user is there now
     this.terms.forEach((t, i) => {
-      if (t) items.push({ label: `${i + 1}:${t.label}`, active: i === idx });
+      if (t) items.push({ label: `${i + 1}:${this.termLabel(t)}`, active: i === idx });
     });
     const t = this.terms[idx];
     const back = t?.scrolledBack || 0;
@@ -2847,7 +2877,7 @@ export class App {
   chordHint(c) {
     const tail = ` ${K('esc')} cancel, any other key goes to the shell`;
     if (c.what === 'terminal') {
-      const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${t.label}` : '')).filter(Boolean).join(' ');
+      const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${this.termLabel(t)}` : '')).filter(Boolean).join(' ');
       const free = this.terms.some((t) => !t) ? `  ${K('1-9')} empty = new shell ` : ' ';
       return open + free + ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('c')} copy ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}${c.passthrough ? ' cancel, others: to the shell' : ''}`;
     }

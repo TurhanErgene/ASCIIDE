@@ -87,7 +87,7 @@ command palette, where *Help: List all key bindings* has the full list.
 | Key | Does |
 | --- | --- |
 | `Alt+T` then `1`-`9` | go to a terminal (an empty number starts a new shell) |
-| `Alt+T` then `n` / `x` / `s` | new terminal / close / split |
+| `Alt+T` then `n` / `x` / `s` | new terminal / close (asks if something runs in it) / split |
 | `Alt+T` then `m` / `h` / `+` `-` | maximize / hide / resize the panel |
 | `Alt+T` then `c` | copy mode: move through the output, select, copy |
 | `Alt+W` then `x` / `s` | close the editor window / split the editor |
@@ -319,6 +319,10 @@ are saved first, as Claude Code reads them from disk. If
 Asciide starts the program you installed, unchanged and with your own login, and
 has no part in what it sends. It is not made or endorsed by Anthropic.
 `"claude": false` in the settings turns this off.
+
+When Claude Code finishes or asks something while you are in another window or
+terminal, the status bar says so and its tab shows `(!)` until you go there. This
+works in any terminal you start it in.
 
 ## Formatting
 

@@ -72,6 +72,15 @@ export function shellEnv(e = process.env) {
   return { ...out, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', TERM_PROGRAM_VERSION: VERSION, ASCIIDE: '1' };
 }
 
+// Claude Code tells its state in the title: "✳ ..." when it waits for the user,
+// a turning circle (or dots, in older versions) while it works. Null: not it.
+export function claudeState(title) {
+  if (/^✳ /.test(title)) return 'waiting';
+  return /^[◐◑◒◓\u2800-\u28ff] /.test(title) ? 'working' : null;
+}
+
+const SHELLS = /^-?(ba|z|fi|da|k|tc|c|nu|a)?sh$|^(nu|xonsh|elvish|pwsh|powershell|cmd)$/i;
+
 function cellStyle(c) {
   let s = '';
   if (c.isBold()) s += ';1';
@@ -93,7 +102,7 @@ function cellStyle(c) {
 export class TermSession {
   // With `run` ({ name, cmd, dir }) it holds that command instead of a shell,
   // and stays when it ends; with `tool` ({ id, name, cmd }) a program to work in.
-  constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null, exactKeys = () => false }) {
+  constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null, exactKeys = () => false, onWaiting = () => {} }) {
     const sh = run || tool ? shellCommand((run || tool).cmd) : defaultShell();
     this.run = run;
     this.tool = tool;
@@ -116,6 +125,7 @@ export class TermSession {
     this.term.onData((d) => this.send(d)); // replies to the program's queries (cursor position etc.)
     this.term.onTitleChange((t) => {
       this.title = /\.exe$/i.test(t) ? '' : t; // Windows shells set the title to their own path
+      this.watchClaude(onWaiting);
       onUpdate();
     });
     this.proc.onExit(({ exitCode }) => {
@@ -179,6 +189,40 @@ export class TermSession {
     if (this.wantsMouse) return this.sendMouse(dir < 0 ? 64 : 65, x, y);
     if (this.fullScreen && arrows) return this.send(`\x1b${this.appCursor ? 'O' : '['}${dir < 0 ? 'A' : 'B'}`.repeat(3));
     this.scrollLines(3 * dir);
+  }
+
+  // Call `tell` when Claude Code stops working: it is done, or has a question.
+  // It may only be between two steps, so wait a moment first.
+  watchClaude(tell) {
+    const now = claudeState(this.title);
+    if (now === this.claude) return;
+    const was = this.claude;
+    this.claude = now;
+    if (now === 'working') this.stoppedWork = false;
+    clearTimeout(this.waitTimer);
+    if (now !== 'waiting' || (was !== 'working' && !this.stoppedWork)) return;
+    this.stoppedWork = true;
+    this.waitTimer = setTimeout(() => {
+      this.stoppedWork = false;
+      if (!this.exited) tell(this);
+    }, 1000);
+    this.waitTimer.unref?.();
+  }
+
+  // The program that closing the terminal would stop, or null for a shell at
+  // its prompt. Windows does not name it, so there only some are known.
+  get running() {
+    if (this.exited) return null;
+    if (this.claude) return 'Claude Code';
+    if (this.run || this.tool) return (this.run || this.tool).name;
+    if (process.platform === 'win32') return this.fullScreen ? 'a program' : null;
+    let name = '';
+    try {
+      name = path.basename(this.proc.process || '');
+    } catch {
+      /* it is ending */
+    }
+    return !name || name.replace(/^-/, '') === this.shellName || SHELLS.test(name) ? null : name;
   }
 
   get label() {
@@ -353,6 +397,7 @@ export class TermSession {
   }
 
   dispose() {
+    clearTimeout(this.waitTimer);
     if (this.exited) this.release();
     this.kill();
     this.term.dispose();
