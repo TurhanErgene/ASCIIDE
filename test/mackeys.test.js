@@ -1,0 +1,147 @@
+// Option, the wheel and exact keys on the way to a program such as Claude Code.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+process.env.ASCIIDE_CONFIG = path.join(os.tmpdir(), `asciide-test-${process.pid}-none.json`);
+process.env.ASCIIDE_NO_LSP = '1';
+const { App } = await import('../src/app.js');
+const { parseOne, encodeForPty } = await import('../src/input.js');
+const { macTerminal, onMac, optionSigns, readLayout } = await import('../src/mackeys.js');
+const { TermSession, shellEnv } = await import('../src/terminal.js');
+
+const SWEDISH = { id: 'com.apple.keylayout.Swedish-Pro', keys: [['e', 'E', 'é', 'É'], ['f', 'F', 'ƒ', '∫'], ['t', 'T', '†', '‡'], ['a', 'A', '', '◊'], ['8', '(', '[', '{'], ['2', '"', '@', '”'], ['å', 'Å', '˙', '˚'], ['s', 'S', 'ß', '∑']] };
+
+function makeApp(mac = true, layout = SWEDISH) {
+  const app = new App({ cwd: process.cwd(), input: {}, output: { write() {}, columns: 120, rows: 40 } });
+  app.scr.resize(120, 40);
+  app.requestRender = () => {};
+  app.mac = mac;
+  if (layout) app.setLayout(layout);
+  const sent = [];
+  app.terms[0] = { sent, title: '', send: (d) => sent.push(d), scrollToBottom() {}, resize() {} };
+  app.termIdx = 0;
+  app.focus = 'terminal';
+  return { app, sent };
+}
+const press = (app, ...seqs) => seqs.forEach((s) => app.onKey(parseOne(s, true).key));
+
+test('signs of the layout: only letters, none that a key types without Option', () => {
+  const m = optionSigns(SWEDISH);
+  assert.deepEqual(m.get('é'), { name: 'e', shift: false });
+  assert.deepEqual(m.get('∫'), { name: 'f', shift: true });
+  for (const c of '@[{å˙') assert.ok(!m.has(c), c);
+  assert.ok(!optionSigns({ id: 'x', keys: [['o', 'O', 'ø', 'Ø'], ['ø', 'Ø', 'ö', 'Ö']] }).has('ø'), 'Norwegian ø is a key');
+});
+
+test('Polish keeps its letters, unless asked', () => {
+  const pl = { id: 'com.apple.keylayout.PolishPro', keys: [['e', 'E', 'ę', 'Ę'], ['t', 'T', '†', '‡']] };
+  assert.deepEqual([...optionSigns(pl).keys()], ['†', '‡']);
+  assert.ok(optionSigns(pl, true).has('ę'));
+});
+
+test('Option+E in a shell opens the explorer; other signs are typed', () => {
+  const { app, sent } = makeApp();
+  press(app, '@', '[', 'ß', 'å');
+  assert.deepEqual(sent, ['@', '[', 'ß', 'å']);
+  press(app, 'é');
+  assert.equal(app.focus, 'explorer');
+  assert.equal(sent.length, 4);
+});
+
+test('"optionKeys": false, or no Mac: é is é', () => {
+  const { app, sent } = makeApp();
+  app.cfg.optionKeys = false;
+  app.setLayout(SWEDISH);
+  press(app, 'é');
+  const other = makeApp(false, null);
+  press(other.app, 'é');
+  assert.deepEqual([sent, other.sent], [['é'], ['é']]);
+});
+
+test('Option+Left / Right in a shell on a Mac go by word, in every terminal app', () => {
+  const { app, sent } = makeApp();
+  press(app, '\x1bb', '\x1bf', '\x1b[1;3D', '\x1b[1;3C');
+  assert.deepEqual(sent, ['\x1bb', '\x1bf', '\x1bb', '\x1bf']);
+  assert.equal(app.searchOpen, false);
+});
+
+test('outside a shell they move the focus; with Option as Alt, ESC f searches', () => {
+  const { app } = makeApp();
+  app.focus = 'editor';
+  press(app, '\x1bb');
+  assert.equal(app.focus, 'explorer');
+  press(app, '\x1bf');
+  assert.notEqual(app.focus, 'explorer');
+  assert.equal(app.searchOpen, false);
+  app.focus = 'editor';
+  press(app, '\x1bz', '\x1bf');
+  assert.equal(app.searchOpen, true);
+});
+
+test('elsewhere ESC f stays Alt+F', () => {
+  const { app } = makeApp(false, null);
+  press(app, '\x1bf');
+  assert.equal(app.searchOpen, true);
+});
+
+test('exact keys go on to a program that asked for them', () => {
+  const k = parseOne('\x1b[13;2u').key;
+  assert.equal(encodeForPty(k), '\r');
+  assert.equal(encodeForPty(k, { kitty: true }), '\x1b[13;2u');
+  assert.equal(encodeForPty(parseOne('\x1b[27;2;13~').key, { kitty: true }), '\x1b[13;2u');
+});
+
+test('programs do not take us for the terminal around us', () => {
+  const e = shellEnv({ PATH: '/bin', TERM_PROGRAM: 'iTerm.app', TERM_PROGRAM_VERSION: '3', ITERM_SESSION_ID: 'x', KITTY_WINDOW_ID: '1' });
+  assert.equal(e.TERM_PROGRAM, 'Asciide');
+  assert.equal(e.PATH, '/bin');
+  assert.ok(!('ITERM_SESSION_ID' in e) && !('KITTY_WINDOW_ID' in e) && e.TERM_PROGRAM_VERSION !== '3');
+});
+
+test('a pane answers for exact keys, and gives the wheel to who wants it', { skip: process.platform === 'win32' }, async () => {
+  const t = new TermSession({ cols: 40, rows: 10, cwd: process.cwd(), onUpdate() {}, onExit() {}, exactKeys: () => true, run: { name: 'x', cmd: 'sleep 5' } });
+  const sent = [];
+  t.send = (d) => sent.push(d);
+  const write = (s) => new Promise((r) => t.term.write(s, r));
+  try {
+    await write('\x1b[>1u\x1b[?u');
+    assert.equal(t.kitty, true);
+    await write('\x1b[<u\x1b[?u');
+    assert.equal(t.kitty, false);
+    assert.deepEqual(sent.splice(0), ['\x1b[?1u', '\x1b[?0u']);
+    t.wheel(-1, 0, 0);
+    assert.deepEqual(sent, [], 'a shell: our own history');
+    await write('\x1b[?1049h');
+    t.wheel(1, 0, 0);
+    assert.deepEqual(sent.splice(0), ['\x1b[B\x1b[B\x1b[B']);
+    await write('\x1b[?1000h\x1b[?1006h');
+    t.wheel(-1, 4, 2);
+    t.sendMouse(0, 4, 2, true);
+    assert.deepEqual(sent, ['\x1b[<64;5;3M', '\x1b[<0;5;3m']);
+  } finally {
+    t.dispose();
+  }
+});
+
+test('macOS tells its layout', { skip: !onMac() }, async () => {
+  const l = await readLayout();
+  assert.ok(l?.id && l.keys.length > 40);
+  assert.ok(l.keys.some(([a]) => a === 'e' || a));
+});
+
+test('ESC f is Option+Right only in terminal apps that send it so', () => {
+  assert.equal(macTerminal('darwin', { TERM_PROGRAM: 'Apple_Terminal' }), 'Apple_Terminal');
+  assert.equal(macTerminal('darwin', { SSH_TTY: '/dev/x' }), false);
+  assert.equal(macTerminal('linux', {}), false);
+  for (const [name, search] of [['Apple_Terminal', false], ['iTerm.app', true]]) {
+    const { app } = makeApp(true, null);
+    app.useMac(name);
+    for (const focus of ['explorer', 'terminal']) {
+      app.searchOpen = false;
+      app.focus = focus;
+      press(app, '\x1bf');
+      assert.equal(app.searchOpen, search, `${name}, ${focus}`);
+    }
+  }
+});

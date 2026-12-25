@@ -9,6 +9,7 @@ import { box, inner, tabs } from './ui.js';
 import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
+import { asAlt, arrowsAreEsc, asArrow, macTerminal, optionSigns, readLayout } from './mackeys.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
 import { configPath, ensureConfigFile, loadConfig, normalize, parseJsonc, saveEdit, setValue } from './config.js';
@@ -272,10 +273,13 @@ Settings
   shell) previews each theme as you move; Enter keeps it, Esc goes back.
 
 On a Mac
-  Alt is the Option key. If Option+T types a sign, press Ctrl+K and then the
-  letter instead (in a shell: Ctrl+T for terminals, F1 for the rest). Or make
-  Option work as Alt; it then no longer types signs, such as @ or [ on some
-  keyboards:
+  Alt is the Option key. Option with one of Asciide's letters works as Alt,
+  though it would type a sign; "optionKeys": false in the settings lets it type.
+  A letter whose Option key waits for the next one (an accent) cannot: press
+  Ctrl+K and then the letter (in a shell: Ctrl+T for terminals, F1 for the
+  rest). In a shell Option+Left / Right go by word, elsewhere they move the
+  focus. Or make Option always Alt; it then types no signs at all, such as @
+  or [ on some keyboards:
   Terminal: Settings > Profiles > Keyboard > Use Option as Meta key.
   iTerm2: Settings > Profiles > Keys > Left Option key: Esc+.
   F1 to F12 need fn on most MacBooks.
@@ -387,6 +391,11 @@ export class App {
     this.cfg = null;
     this.truecolor = hasTruecolor(); // of the terminal showing us
     this.prefix = {};
+    this.mac = false; // is the keyboard a Mac's?
+    this.keyLayout = null; // what Option types on it (mackeys.js)
+    this.optionMap = null;
+    this.escArrows = true; // does its terminal send Option+Right as ESC f?
+    this.metaSeen = false; // Option arrives as Alt here
     const msg = this.applyConfig(loadConfig(), true);
     if (msg) this.flash(msg);
     this.keylog = env('_KEYLOG') || null; // debug: append every parsed key to this file
@@ -441,6 +450,7 @@ export class App {
     this.pair = null;
     out.write(ENTER_SCREEN + (this.cfg?.mouse === false ? '' : MOUSE_ON));
     this.kbd = 'detecting';
+    this.useMac(out.mac ?? macTerminal());
     this.truecolor = out.truecolor ?? hasTruecolor();
     this.scr.cursorSent = null;
     this.setTheme(this.theme);
@@ -458,6 +468,19 @@ export class App {
         this.requestRender();
       }
     }, 1500);
+  }
+
+  // `mac` is the terminal app on a Mac, or false. Learn what Option types there.
+  useMac(mac) {
+    this.mac = !!mac;
+    this.escArrows = arrowsAreEsc(mac);
+    this.metaSeen = false;
+    if (mac) readLayout().then((l) => l && this.setLayout(l));
+  }
+
+  setLayout(l) {
+    this.keyLayout = l;
+    this.optionMap = l && this.cfg.optionKeys !== false ? optionSigns(l, this.cfg.optionKeys === true) : null;
   }
 
   // The terminal goes away; shells and windows keep running.
@@ -601,6 +624,7 @@ export class App {
       fs.appendFileSync(this.keylog, JSON.stringify({ name, ctrl, alt, shift, legacy, enhanced, raw, kbd: this.kbd }) + '\n');
     }
     if (k.response) return this.onResponse(k);
+    if (this.mac) k = this.macKey(k);
     if (k.name === 'mouse') {
       this.onMouse(k.mouse);
       return this.requestRender();
@@ -636,7 +660,9 @@ export class App {
     } else if (this.pair) {
       this.onSecondKey(k);
     } else {
-      if (!this.vscodeKey(k)) {
+      const word = this.wordKey(k);
+      if (word) this.routeKey(word);
+      else if (!this.vscodeKey(k)) {
         const p = this.matchPrefix(k);
         if (p) this.onPrefix(p);
         else this.routeKey(k);
@@ -646,10 +672,31 @@ export class App {
     this.requestRender();
   }
 
+  // What a key of a Mac's keyboard means: a sign typed with Option is Alt with
+  // the letter where that does something, and ESC b / f are Option with an arrow.
+  macKey(k) {
+    if (this.textIn || this.searchOpen || this.palette) return k;
+    const arrow = this.escArrows && asArrow(k);
+    // With Option set to be Alt, ESC f can be Alt+F too; a shell gets the word key.
+    if (arrow) return this.metaSeen && !this.inShell() && !this.prompt ? k : arrow;
+    if (k.alt && k.raw.length === 2 && /[a-z]/.test(k.raw[1])) this.metaSeen = true;
+    const alt = asAlt(this.optionMap, k);
+    if (!alt || this.pair) return k;
+    return this.prompt || lookup(this.bindings, alt) || !alt.shift && this.matchPrefix(alt) ? alt : k;
+  }
+
+  // Option+Left / Right in a shell on a Mac go by word, as everywhere there,
+  // unless the user bound them.
+  wordKey(k) {
+    if (!this.mac || !this.inShell() || !k.alt || k.ctrl || k.shift || !['left', 'right'].includes(k.name)) return null;
+    if (Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === `alt+${k.name}`)) return null;
+    return { ...k, raw: k.name === 'left' ? '\x1bb' : '\x1bf' };
+  }
+
   // Said once: Option+T that types a sign leaves a new Mac user with no keys.
   optionHint(k) {
     const typing = this.textIn || this.searchOpen || this.palette || this.focus === 'terminal' || this.focus === 'editor' && this.curDoc();
-    if (this.toldOption || k.ctrl || k.alt || !isOptionSign(k.ch, typing)) return;
+    if (this.optionMap || this.toldOption || k.ctrl || k.alt || !isOptionSign(k.ch, typing)) return;
     this.toldOption = true;
     this.flash(`Option types signs here: press Ctrl+K, then the letter. Or make it Alt: ${optionSetting()}`, 15000);
   }
@@ -868,9 +915,12 @@ export class App {
     const digit = plain && /^[1-9]$/.test(k.name) ? Number(k.name) : 0;
     if (digit) return c.what === 'terminal' ? this.selectTerminal(digit - 1) : this.selectWindow(digit - 1);
     if (c.passthrough) {
-      // It was a plain Ctrl+T / Ctrl+W for the shell after all: deliver both keys.
+      // The letters and signs of our own keys; Enter, Tab and arrows are the shell's.
+      const own = c.what === 'terminal' && plain && k.name.length === 1 && Object.hasOwn(TERM_KEYS, k.name);
+      if (own) return TERM_KEYS[k.name](this);
+      // It was a plain Ctrl+T for the shell after all: deliver both keys.
       const t = this.curTerm();
-      if (t) t.send(encodeForPty(c.passthrough));
+      if (t) t.send(encodeForPty(c.passthrough, { kitty: t.kitty }));
       return this.onKey(k);
     }
     const again = this.matchPrefix(k)?.what === c.what;
@@ -903,13 +953,13 @@ export class App {
         t.scrollToBottom();
         return t.paste(k.text);
       }
-      if (k.shift && !k.ctrl && !k.alt && (k.name === 'pageup' || k.name === 'pagedown')) return t.scroll(k.name === 'pageup' ? -1 : 1);
+      if (k.shift && !k.ctrl && !k.alt && (k.name === 'pageup' || k.name === 'pagedown')) return t.fullScreen ? t.send(k.name === 'pageup' ? '\x1b[5~' : '\x1b[6~') : t.scroll(k.name === 'pageup' ? -1 : 1);
       if (t.run && t.exited) {
         if (k.name === 'enter' || k.name === 'escape') return this.focusEditor();
         return this.flash('it has ended   F5 runs it again   Enter goes back to the editor');
       }
       t.scrollToBottom();
-      return t.send(encodeForPty(k, { appCursor: t.appCursor }));
+      return t.send(encodeForPty(k, { appCursor: t.appCursor, kitty: t.kitty }));
     }
     if (this.focus === 'explorer') {
       if (k.name === 'paste') return;
@@ -1030,6 +1080,12 @@ export class App {
     const drag = this.drag;
     if (m.release) {
       this.endDrag();
+      if (drag?.click && !drag.moved && !this.copy && drag.on.wantsMouse) {
+        // A plain click is for the program; a drag still marks text to copy.
+        const at = [m.x - drag.rect.x, m.y - drag.rect.y];
+        drag.on.sendMouse(0, ...at);
+        drag.on.sendMouse(0, ...at, true);
+      }
       if (drag?.kind === 'term' && this.copy?.anchor) {
         // Copied, and it stays marked until the next key or click.
         const text = this.copy.selectedText();
@@ -1087,13 +1143,14 @@ export class App {
       else if (clicks === 3) d.selectLine();
       return;
     }
+    const had = !p.other && this.inShell() && !this.copy; // a first click only moves the focus
     if (p.other) this.otherTermPane();
     else this.focusTerminal();
     const t = this.curTerm();
     if (!t || row < 0 || row >= p.rect.h) return;
     this.copy = null;
     const start = { x: Math.max(0, Math.min(col, t.cols - 1)), y: t.viewTop + row };
-    this.drag = { kind: 'term', rect: p.rect, start, x: m.x, y: m.y, on: t };
+    this.drag = { kind: 'term', rect: p.rect, start, x: m.x, y: m.y, on: t, click: had && clicks === 1 };
     if (clicks > 1) {
       this.copy = new CopyMode(t);
       if (clicks === 2) this.copy.selectWord(start);
@@ -1158,7 +1215,7 @@ export class App {
       if (!t) return;
       if (this.copy?.byMouse) this.copy = null;
       if (this.copy?.t === t) this.copy.y = Math.max(0, Math.min(this.copy.last, this.copy.y + n));
-      else t.scrollLines(n);
+      else t.wheel(m.wheel, m.x - p.rect.x, m.y - p.rect.y);
     }
   }
 
@@ -1546,7 +1603,7 @@ export class App {
   }
 
   makeTerm(opts) {
-    return new TermSession(opts);
+    return new TermSession({ exactKeys: () => this.kbd === 'kitty', ...opts });
   }
 
   closeTerminal() {
@@ -1744,6 +1801,7 @@ export class App {
     editorPrefs.insertSpaces = cfg.insertSpaces;
     termPrefs.shell = cfg.shell;
     termPrefs.scrollback = cfg.scrollback;
+    this.setLayout(this.keyLayout);
     warnings = [...warnings, ...this.applyKeys()];
     setHidden(cfg.exclude);
     setSkipped(cfg.exclude);
@@ -2785,7 +2843,7 @@ export class App {
     if (c.what === 'terminal') {
       const open = this.terms.map((t, i) => (t ? `${K(i + 1)}:${t.label}` : '')).filter(Boolean).join(' ');
       const free = this.terms.some((t) => !t) ? `  ${K('1-9')} empty = new shell ` : ' ';
-      return open + free + (c.passthrough ? tail : ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('c')} copy ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}`);
+      return open + free + ` ${K('n')} new ${K('x')} close ${K('s')} split ${K('o')} other ${K('c')} copy ${K('m')} max ${K('h')} hide ${K('+')}${K('-')} size ${K('esc')}${c.passthrough ? ' cancel, others: to the shell' : ''}`;
     }
     const open = this.wins.map((d, i) => (d ? `${K(i + 1)}:${d.title}` : '')).filter(Boolean).join(' ') || 'no windows open yet';
     return open + (c.passthrough ? ` ${tail}` : `   ${K('x')} close ${K('s')} split ${K('o')} other ${K('<')}${K('>')} cycle ${K('e')} explorer ${K('esc')}`);

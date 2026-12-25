@@ -3,6 +3,8 @@
 // arrive (taken by the terminal app, or not sent at all). Run it in a new
 // terminal app before relying on Asciide there.
 import { createInputParser, keyLabel, isOptionSign, optionSetting } from './input.js';
+import { asAlt, onMac, optionSigns, readLayout } from './mackeys.js';
+import { loadConfig } from './config.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
 const is = (name, { ctrl = false, alt = false, shift = false } = {}) => (k) =>
@@ -173,8 +175,12 @@ export function runKeyTest({ input = process.stdin, output = process.stdout } = 
     output.write(LEAVE_SCREEN + t.report());
     process.exit(0);
   };
+  // Signs that Option types count as Alt, as they do in Asciide.
+  let signs = null;
+  const want = loadConfig().cfg?.optionKeys;
+  if (onMac() && want !== false) readLayout().then((l) => l && (signs = optionSigns(l, want === true)));
   const parser = createInputParser((k) => {
-    if (t.onKey(k)) return finish();
+    if (t.onKey(asAlt(signs, k) || k)) return finish();
     draw();
   });
   input.setRawMode?.(true);

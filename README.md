@@ -142,14 +142,23 @@ key that is not a terminal command is passed on together with it.
 
 ### On a Mac
 
-`Alt` is the `Option` key, which types signs such as `†` or `Ω` in most
-terminals. Nothing needs to be set: press `Ctrl+K` and then the letter instead,
-so `Ctrl+K` `W` for `Alt+W`. In a shell, where `Ctrl+K` belongs to the shell,
+`Alt` is the `Option` key. It types signs such as `†` or `é` in most terminals,
+so Asciide asks macOS for your keyboard layout and takes the signs of its own
+keys as `Alt`: `Option+E` is the explorer. All other signs (`@`, `[`, `{` ...)
+type as usual. If you need such a letter, `"optionKeys": false` in the settings
+gives it back; on layouts like Polish and French, letters are left alone anyway.
+Restart or reattach after switching to another layout.
+
+Where `Option` with a letter only starts an accent (`Option+E` on a US
+keyboard), nothing reaches Asciide. Press `Ctrl+K` and then the letter instead,
+so `Ctrl+K` `E` for `Alt+E`. In a shell, where `Ctrl+K` belongs to the shell,
 `Ctrl+T` starts the terminal keys and `F1` lists all commands. `Cmd` cannot be
 used, as terminals keep it for themselves.
 
-To use `Option` as `Alt`, tell your terminal once. `Option` then no longer types
-signs, which matters if your keyboard needs it for `@`, `[` or `{`:
+In a shell `Option+Left` / `Right` go by word; elsewhere they move the focus.
+
+To use `Option` as `Alt` for everything, tell your terminal once. `Option`
+then no longer types signs, which matters if your keyboard needs it for `@`, `[` or `{`:
 
 | Terminal | Setting |
 | --- | --- |

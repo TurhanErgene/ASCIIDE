@@ -13,6 +13,7 @@ export const DEFAULTS = {
   keys: { terminal: 't', window: 'w', explorer: 'e', open: 'o', search: 'f', git: 'g', palette: 'p', detach: 'd', quit: 'q' },
   tabSize: 4,
   insertSpaces: true,
+  optionKeys: null, // Option+letter on a Mac: true = Alt, false = types its sign, null = Alt but for letters some languages need
   jumpLines: 20, // how far Alt+PgUp / PgDn move
   panelHeight: 0.4,
   sidebar: true,
@@ -104,6 +105,11 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
 
   // F5 runs the open file or the project. Your own command for a kind of file:
   // "run": { "py": "python3 -X dev {file}" },
+
+  // On a Mac, Option+E and the like work as Alt+E for the keys Asciide uses, also
+  // where they would type a sign. false = they type the sign; true = Alt too
+  // for letters that Polish, French and some others need Option for.
+  // "optionKeys": false,
 
   // With pwnls installed, files with secrets that git would commit are marked
   // in the tree, and a commit with one asks first. false turns that off, a
@@ -239,6 +245,10 @@ export function normalize(raw) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);
+  }
+  if (raw.optionKeys != null) {
+    if (typeof raw.optionKeys === 'boolean') cfg.optionKeys = raw.optionKeys;
+    else warn.push('"optionKeys" must be true or false');
   }
   if (raw.mouse !== undefined) {
     if (typeof raw.mouse === 'boolean') cfg.mouse = raw.mouse;

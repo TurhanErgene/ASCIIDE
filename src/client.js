@@ -7,6 +7,7 @@ import { codeStamp } from './build.js';
 import { addFolder } from './recent.js';
 import { winMouseInput } from './winconsole.js';
 import { hasTruecolor } from './theme.js';
+import { macTerminal } from './mackeys.js';
 import { LEAVE_SCREEN, connect, logPath, readMessages, restartPath, send, sessionInfo, sessionList } from './session.js';
 
 // The foreground half of a session: connects this terminal to a background
@@ -143,7 +144,7 @@ export async function attach(name, { cwd = null, open = null } = {}) {
   // Our terminal closing (SSH dropped) must not end the session: just leave.
   for (const sig of ['SIGHUP', 'SIGTERM', 'SIGINT']) process.on(sig, () => process.exit(0));
 
-  const hello = (isNew, file) => send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, truecolor: hasTruecolor(), created: isNew, open: file });
+  const hello = (isNew, file) => send(sock, { t: 'attach', cols: stdout.columns || 80, rows: stdout.rows || 24, truecolor: hasTruecolor(), mac: macTerminal(), created: isNew, open: file });
   const follow = () => {
     readMessages(sock, (m) => {
       if (m.t === 'out') {

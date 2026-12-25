@@ -955,6 +955,26 @@ test('Ctrl+T then t / 1-9 works in kitty mode (Windows Terminal) too', () => {
   }
 });
 
+test('Ctrl+T in a shell: our letters work and are shown, other keys go to the shell', () => {
+  const app = makeApp('legacy');
+  app.makeTerm = () => fakeTerm('new'); // no real shell
+  const t = app.curTerm();
+  press(app, '\x14');
+  assert.match(app.chordHint(app.chord), /close[^]*split/);
+  press(app, 's');
+  assert.ok(app.panes.term, 'split');
+  assert.deepEqual(app.curTerm().sent, []);
+  app.selectTerminal(0);
+  press(app, '\x14', 'x');
+  assert.ok(!app.terms.includes(t), 'closed');
+  const u = app.curTerm();
+  press(app, '\x14', '\r');
+  assert.deepEqual(u.sent, ['\x14', '\r']);
+  u.sent.length = 0;
+  press(app, '\x14', '\x14', 'z');
+  assert.deepEqual(u.sent, ['\x14', '\x14', 'z']);
+});
+
 test('git marks in the file tree: letters on files, * on folders, gone after a commit', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-marks-'));
   const g = (...a) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });

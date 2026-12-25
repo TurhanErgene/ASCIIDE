@@ -31,7 +31,7 @@ function launch(args, cwd = root) {
     cols,
     rows,
     cwd,
-    env: { ...process.env, TERM: 'xterm-256color' },
+    env: { ...process.env, TERM: 'xterm-256color', TERM_PROGRAM: 'drive' },
     // The console built into Windows drops the code that resets the cursor
     // colour; the newer one, as in Windows Terminal, passes it on.
     useConptyDll: scenarioName === 'themes',

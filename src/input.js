@@ -219,9 +219,17 @@ function legacyBytes(k) {
   return k.alt ? '\x1b' + out : out;
 }
 
-// Bytes to send to a program running in an embedded terminal.
-export function encodeForPty(k, { appCursor = false } = {}) {
-  if (k.enhanced) return legacyBytes(k);
+// The same key in the kitty form (CSI code ; modifiers u).
+function kittyBytes(k) {
+  if (k.raw.endsWith('u')) return k.raw;
+  const [, m, cp] = k.raw.slice(2, -1).split(';'); // modifyOtherKeys: 27 ; m ; code
+  return `\x1b[${cp};${m}u`;
+}
+
+// Bytes to send to a program running in an embedded terminal. `kitty`: it
+// asked for exact keys, so Shift+Enter stays apart from Enter.
+export function encodeForPty(k, { appCursor = false, kitty = false } = {}) {
+  if (k.enhanced) return kitty ? kittyBytes(k) : legacyBytes(k);
   if (appCursor && !k.ctrl && !k.alt && !k.shift && /^\x1b\[[ABCDHF]$/.test(k.raw)) return '\x1bO' + k.raw[2];
   if (k.name === 'backspace' && !k.alt && process.platform === 'win32') return '\x7f';
   return k.raw;

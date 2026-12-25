@@ -59,6 +59,33 @@ export function nearest256(v) {
   return best;
 }
 
+// Where a colour stands on the wheel: 0 red, 120 green, 240 blue.
+export function hueOf([r, g, b]) {
+  return ((Math.atan2(Math.sqrt(3) * (g - b), 2 * r - g - b) * 180) / Math.PI + 360) % 360;
+}
+
+// The same for a background. The closest entry to a dark tint is often a grey,
+// which makes the added and removed lines of a diff look alike: keep the hue.
+export function nearestBack(v) {
+  const near = nearest256(v);
+  if (typeof v !== 'string') return near;
+  const strong = (c) => Math.max(...c) - Math.min(...c);
+  const rgb = rgbOf(v);
+  const top = Math.max(...rgb);
+  if (strong(rgb) < 14 || strong(rgb) < top * 0.15) return near; // a grey itself
+  const fits = (c) => strong(c) > 0 && Math.abs(((hueOf(c) - hueOf(rgb) + 540) % 360) - 180) <= 25;
+  if (fits(rgbOf(near))) return near;
+  let best = near;
+  let bestD = Infinity;
+  for (let i = 16; i < 232; i++) {
+    const c = rgbOf(i);
+    if (!fits(c)) continue;
+    const d = 2 * (rgb[0] - c[0]) ** 2 + 4 * (rgb[1] - c[1]) ** 2 + 3 * (rgb[2] - c[2]) ** 2;
+    if (d < bestD) [best, bestD] = [i, d];
+  }
+  return best;
+}
+
 // Can the terminal this process runs in show 24-bit colour? COLORTERM is the
 // usual way to say so; set to anything but "truecolor" it means no.
 export function hasTruecolor(e = process.env, platform = process.platform) {
@@ -158,6 +185,21 @@ function build(c) {
 // they stay with the terminal. `pane` is null then.
 let pane = null;
 
+// Without 24-bit colour a program's exact colours are rounded as well: Apple's
+// Terminal up to macOS 15 reads 38;2;r;g;b as five codes, so a green of 42
+// would paint the background green.
+let exact = true;
+const rounded = new Map();
+function shown(v, back = false) {
+  if (exact || typeof v !== 'string') return v;
+  const id = back ? `${v} back` : v;
+  if (!rounded.has(id)) {
+    if (rounded.size > 5000) rounded.clear();
+    rounded.set(id, back ? nearestBack(v) : nearest256(v));
+  }
+  return rounded.get(id);
+}
+
 function buildPane(c, rich) {
   if (mono || c.background == null) return null;
   const light = luminance(c.background) > 0.4;
@@ -181,9 +223,9 @@ function readable(fg, bg, min = 4.5) {
 
 // SGR for a cell of a shell. Colours are null (default), a palette number or
 // "#rrggbb". A pair where both sides are exact colours is the program's own
-// choice and stays as it is.
+// choice and stays as it is, as far as the terminal can show it.
 export function paneColors(fg, bg) {
-  if (!pane) return [sgr(fg, 38), sgr(bg, 48)].filter(Boolean).join(';');
+  if (!pane) return [sgr(shown(fg), 38), sgr(shown(bg, true), 48)].filter(Boolean).join(';');
   if (fg == null && bg == null) return '';
   const id = `${fg},${bg}`;
   let out = pane.memo.get(id);
@@ -197,7 +239,7 @@ export function paneColors(fg, bg) {
       const ok = readable(want, b ?? pane.back);
       if (ok !== want) f = pane.rich ? ok : nearest256(ok);
     }
-    out = [sgr(f, 38), sgr(b, 48)].filter(Boolean).join(';');
+    out = [sgr(shown(f), 38), sgr(shown(b, true), 48)].filter(Boolean).join(';');
     if (pane.memo.size > 5000) pane.memo.clear();
     pane.memo.set(id, out);
   }
@@ -217,6 +259,7 @@ export function themeColors(theme = 'default', overrides = {}, rich = true) {
 
 export function setColors(overrides = {}, theme = 'default', rich = true) {
   const c = themeColors(theme, overrides, rich);
+  exact = rich;
   Object.assign(T, build(c));
   // The terminal's cursor is usually white: give it a colour that shows.
   const cursor = c.background == null ? null : c.cursor ?? c.foreground;

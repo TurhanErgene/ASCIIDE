@@ -16,7 +16,7 @@ const file = path.join(dir, 'config.json');
 process.env.ASCIIDE_CONFIG = file;
 
 const { THEMES, THEME_NAMES } = await import('../src/themes.js');
-const { COLOR_NAMES, T, contrast, hasTruecolor, nearest256, paneColors, rgbOf, setColors, themeColors } = await import('../src/theme.js');
+const { COLOR_NAMES, T, contrast, hasTruecolor, hueOf, nearest256, nearestBack, paneColors, rgbOf, setColors, themeColors } = await import('../src/theme.js');
 const { TEMPLATE, normalize, parseJsonc, setValue } = await import('../src/config.js');
 const { detectLang, tokenize } = await import('../src/highlight.js');
 const { Screen } = await import('../src/screen.js');
@@ -279,4 +279,26 @@ test('ember, dusk and phosphor keep the kinds of words clearly apart', () => {
       }
     }
   }
+});
+
+test('without 24-bit colour, exact colours of programs are rounded too', () => {
+  try {
+    for (const theme of Object.keys(THEMES)) {
+      setColors({}, theme, false);
+      for (const [fg, bg] of [['#2a2e29', null], [null, '#224422'], ['#ffffaa', '#334455'], ['#2a2e29', 4]]) assert.doesNotMatch(paneColors(fg, bg), /[34]8;2;/, theme);
+      setColors({}, theme, true);
+      assert.match(paneColors('#ffffaa', '#334455'), /38;2;255;255;170;48;2;51;68;85/, theme);
+    }
+  } finally {
+    setColors();
+  }
+});
+
+test('rounded backgrounds keep their hue: a diff stays green and red', () => {
+  for (const v of ['#225c2b', '#47584a', '#022800', '#7a2936', '#69484d', '#3d0100', '#264f78']) {
+    const c = rgbOf(nearestBack(v));
+    const off = Math.abs(((hueOf(c) - hueOf(rgbOf(v)) + 540) % 360) - 180);
+    assert.ok(Math.max(...c) > Math.min(...c) && off <= 25, `${v} -> ${c}`);
+  }
+  for (const v of ['#373737', '#1e2021', '#000000']) assert.equal(nearestBack(v), nearest256(v), 'greys stay grey');
 });

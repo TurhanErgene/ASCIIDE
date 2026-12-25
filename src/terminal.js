@@ -5,6 +5,7 @@ import xterm from '@xterm/headless';
 import { shellCommand } from './run.js';
 import { paneColors } from './theme.js';
 import { truncate } from './width.js';
+import { VERSION } from './update.js';
 
 // One embedded terminal: a real shell on a pseudo-terminal, whose output is
 // parsed by xterm.js (the emulator VS Code uses) into a cell grid we draw.
@@ -63,6 +64,14 @@ export function defaultShell() {
   return { file: process.env.SHELL || '/bin/sh', args: [] };
 }
 
+// What tells programs which terminal app they are in. Ours is Asciide; what the
+// outer one left behind would make them use features that are not here.
+const OUTER = /^(TERM_PROGRAM.*|TERM_SESSION_ID|LC_TERMINAL.*|ITERM_.*|KITTY_.*|WEZTERM_.*|GHOSTTY_.*|ALACRITTY_.*|KONSOLE_.*|VTE_VERSION|WT_SESSION|WT_PROFILE_ID)$/;
+export function shellEnv(e = process.env) {
+  const out = Object.fromEntries(Object.entries(e).filter(([k]) => !OUTER.test(k)));
+  return { ...out, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', TERM_PROGRAM_VERSION: VERSION, ASCIIDE: '1' };
+}
+
 function cellStyle(c) {
   let s = '';
   if (c.isBold()) s += ';1';
@@ -84,7 +93,7 @@ function cellStyle(c) {
 export class TermSession {
   // With `run` ({ name, cmd, dir }) it holds that command instead of a shell,
   // and stays when it ends; with `tool` ({ id, name, cmd }) a program to work in.
-  constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null }) {
+  constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null, exactKeys = () => false }) {
     const sh = run || tool ? shellCommand((run || tool).cmd) : defaultShell();
     this.run = run;
     this.tool = tool;
@@ -100,8 +109,9 @@ export class TermSession {
       cols,
       rows,
       cwd: run?.dir || cwd,
-      env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', ASCIIDE: '1' },
+      env: shellEnv(),
     });
+    this.kittyKeys(exactKeys);
     this.proc.onData((d) => this.term.write(d, onUpdate));
     this.term.onData((d) => this.send(d)); // replies to the program's queries (cursor position etc.)
     this.term.onTitleChange((t) => {
@@ -113,6 +123,60 @@ export class TermSession {
       onExit(this, exitCode);
     });
     this.cell = this.term.buffer.active.getNullCell();
+  }
+
+  // The kitty keyboard protocol, as far as "tell keys apart" (flag 1). A
+  // program asks whether it is there (CSI ? u); it is where the terminal
+  // showing us has it too. The normal and the full screen keep their own.
+  kittyKeys(exactKeys) {
+    const stacks = { normal: [0], alternate: [0] };
+    const now = () => stacks[this.term.buffer.active.type];
+    const on = (prefix, f) => this.term.parser.registerCsiHandler({ prefix, final: 'u' }, (p) => (f(now(), p), true));
+    on('?', (s) => exactKeys() && this.send(`\x1b[?${s.at(-1)}u`));
+    on('>', (s, [flags]) => {
+      s.push(flags & 1);
+      if (s.length > 32) s.splice(1, 1);
+    });
+    on('<', (s, [n]) => {
+      s.splice(Math.max(1, s.length - (n || 1)));
+    });
+    on('=', (s, [flags, how = 1]) => {
+      const bit = flags & 1;
+      s[s.length - 1] = how === 3 ? s.at(-1) & ~bit : how === 2 ? s.at(-1) | bit : bit;
+    });
+    this.keyStack = now;
+  }
+
+  // Did the program ask for exact keys?
+  get kitty() {
+    return this.keyStack().at(-1) === 1;
+  }
+
+  // Does the program draw the full screen (no history of ours to scroll)?
+  get fullScreen() {
+    return this.term.buffer.active.type === 'alternate';
+  }
+
+  // Does the program want to know about the mouse?
+  get wantsMouse() {
+    return !this.exited && this.term.modes.mouseTrackingMode !== 'none';
+  }
+
+  // Tell it about a mouse button (64 / 65: wheel up / down) at a cell.
+  sendMouse(button, x, y, release = false) {
+    x = Math.max(0, Math.min(this.cols - 1, x)) + 1;
+    y = Math.max(0, Math.min(this.rows - 1, y)) + 1;
+    const enc = this.term._core?.coreMouseService?.activeEncoding;
+    if (enc !== 'DEFAULT') return this.send(`\x1b[<${button};${x};${y}${release ? 'm' : 'M'}`);
+    if (x < 96 && y < 96) this.send(`\x1b[M${String.fromCharCode(32 + (release ? 3 : button), 32 + x, 32 + y)}`);
+  }
+
+  // The wheel over the pane: for the program if it takes the mouse, as arrow
+  // keys if it only fills the screen (less, man), else through the output.
+  wheel(dir, x, y) {
+    if (this.wantsMouse) return this.sendMouse(dir < 0 ? 64 : 65, x, y);
+    if (this.fullScreen) return this.send(`\x1b${this.appCursor ? 'O' : '['}${dir < 0 ? 'A' : 'B'}`.repeat(3));
+    this.scrollLines(3 * dir);
   }
 
   get label() {

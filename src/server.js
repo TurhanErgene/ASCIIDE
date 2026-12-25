@@ -66,7 +66,7 @@ export async function runServer(name, cwd) {
       if (m.t === 'attach') {
         if (client) drop('stolen');
         client = c;
-        app.attachTTY({ write: (s) => send(c, { t: 'out', d: s }), columns: m.cols, rows: m.rows, truecolor: m.truecolor });
+        app.attachTTY({ write: (s) => send(c, { t: 'out', d: s }), columns: m.cols, rows: m.rows, truecolor: m.truecolor, mac: m.mac });
         if (m.open) app.safe(() => app.openPath(m.open));
       } else if (m.t === 'in' && c === client) app.feed(m.d);
       else if (m.t === 'size' && c === client) {
