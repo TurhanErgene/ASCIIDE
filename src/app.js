@@ -1797,7 +1797,7 @@ export class App {
     const have = this.wins.findIndex((d) => d && d.title === 'keys' && !d.file);
     if (have >= 0) return this.selectWindow(have);
     const text = HELP.replace(/\{(\w+)\}/g, (_, w) => (w === 'path' ? configPath().replace(/\\/g, '/') : this.key(w)));
-    this.placeDoc(new Doc({ title: 'keys', text: this.mac ? macColumns(text).replace('Why Alt?', 'Why Option?') : text, readOnly: true }));
+    this.placeDoc(new Doc({ title: 'keys', text: this.mac ? macColumns(text).replace('Why Alt?', 'Why Option?').replace('d / Del', 'd      ') : text, readOnly: true }));
   }
 
   closeWindow() {

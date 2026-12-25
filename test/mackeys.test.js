@@ -172,7 +172,8 @@ test('keys are called what a Mac calls them, and only there', () => {
   app.openHelp();
   const help = app.curDoc().lines.join('\n');
   assert.match(help, /fn\+Option\+Up\/Down 20 lines/);
-  assert.doesNotMatch(help, /Alt\+|PgUp|PgDn/);
+  assert.doesNotMatch(help, /Alt\+|PgUp|PgDn|\bDel\b/);
+  assert.match(help, /rename {2,}d {2,}delete \(asks first\)/);
   app.mac = false;
   assert.equal(keysOf('View: Explorer'), 'Alt+E');
   assert.equal(keysOf('Edit: Move 20 lines up'), 'Alt+PgUp');

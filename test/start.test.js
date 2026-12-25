@@ -175,3 +175,26 @@ test('start screen: a new file or folder is created, never over an old one', () 
     assert.match(scr.ch.join(''), /proj/, 'the end of the path stays in view');
   }
 });
+
+test('start screen: Ctrl+X does what Del does, and a Mac is told so', () => {
+  const recent = { folders: folders('old'), files: [] };
+  const items = startItems({ cwd: abs('here'), sessions: [session('b', abs('b'), { id: 1 })], recent, stamp: 'a' });
+  const gone = [];
+  const v = new StartScreen(items, { cwd: abs('here'), mac: true, onForget: (p) => gone.push(p) });
+  const shown = () => {
+    const scr = new Screen(() => {});
+    scr.resize(100, 40);
+    v.render(scr);
+    return scr.ch.join('');
+  };
+  v.sel = items.findIndex((i) => i.end);
+  assert.match(shown(), /Ctrl\+X end session/);
+  press(v, '\x18');
+  assert.match(shown(), /End b\?/, 'it still asks');
+  assert.equal(press(v, 'y').end.name, 'b');
+  v.sel = items.findIndex((i) => i.forget);
+  assert.match(shown(), /Ctrl\+X take off the list/);
+  press(v, '\x18');
+  assert.deepEqual(gone, [abs('old')]);
+  assert.match((v.del = 'Del', v.sel = items.findIndex((i) => i.end), shown()), /Del end session/);
+});

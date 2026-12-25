@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from './config.js';
 import { createInputParser } from './input.js';
+import { onMac } from './mackeys.js';
 import { fuzzyScore } from './palette.js';
 import { forget, loadRecent, samePath } from './recent.js';
 import { leftBehind } from './recover.js';
@@ -160,7 +161,8 @@ export function create({ path: p, dir }) {
 }
 
 export class StartScreen {
-  constructor(items, { cwd, onForget = () => {} }) {
+  constructor(items, { cwd, onForget = () => {}, mac = false }) {
+    this.del = mac ? 'Ctrl+X' : 'Del'; // both work; a MacBook has no Del key
     this.all = items;
     this.cwd = cwd;
     this.onForget = onForget;
@@ -256,7 +258,7 @@ export class StartScreen {
     else if (k.name === 'end' || k.name === 'pagedown') this.sel = n - 1;
     else if (k.name === 'backspace') this.type([...this.q].slice(0, -1).join(''));
     else if (k.ctrl && k.name === 'u') this.type('');
-    else if (k.name === 'delete') {
+    else if (k.name === 'delete' || (k.ctrl && !k.alt && k.name === 'x')) {
       const it = this.items[this.sel];
       if (this.ask) return null;
       if (it?.end) this.ending = it.end;
@@ -332,7 +334,7 @@ export class StartScreen {
       if (note) scr.text(x + w - 2 - strWidth(note), yy, note, on ? T.overlaySel : T.dim);
     }
     const cur = this.items[this.sel];
-    const del = cur?.end ? 'Del end session   ' : cur?.forget ? 'Del take off the list   ' : '';
+    const del = cur?.end ? `${this.del} end session   ` : cur?.forget ? `${this.del} take off the list   ` : '';
     let hint = this.note || this.ask && ASKS[this.ask].hint || `${nums ? '1-9 or ' : ''}Enter open   ${del}Esc quit`;
     if (this.ending) {
       const s = this.ending;
@@ -355,7 +357,7 @@ export async function runStart({ cwd, load, end, stamp, note = '', input = proce
     const sessions = await load();
     return startItems({ cwd, sessions, recent: loadRecent(), stamp, left: leftBehind().map((c) => c.cwd) });
   };
-  const view = new StartScreen(await items(), { cwd, onForget: (p) => forget(p) });
+  const view = new StartScreen(await items(), { cwd, onForget: (p) => forget(p), mac: onMac() });
   view.note = note;
   view.logo = THEMES[cfg?.theme]?.logo || null;
   const draw = () => {

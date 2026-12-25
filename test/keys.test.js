@@ -233,3 +233,16 @@ test('Ctrl+K then a letter follows your own letters and gives way to your own pa
   w.press(CTRLK, 'g');
   assert.equal(w.d.lines[0], 'line2');
 });
+
+test('x takes the key away like Del, which a MacBook does not have', () => {
+  const other = world();
+  other.pick('delete line');
+  assert.match(other.ask(), /Del no key/);
+  const w = world();
+  w.app.mac = true;
+  w.pick('delete line');
+  assert.match(w.ask(), /press the new key   x no key/);
+  w.press('x');
+  assert.match(w.say(), /has no key now/);
+  assert.equal(w.saved().keybindings['ctrl+shift+k'], null);
+});

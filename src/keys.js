@@ -87,7 +87,7 @@ function capture(app, cmd) {
   let got = null; // the key id so far
   let why = null; // why it cannot be used as it is
   const text = () => {
-    if (!got) return `${label}: press the new key   Del no key   ${sameKeys(now, original(cmd)) ? '' : 'Backspace the original   '}Esc cancel`;
+    if (!got) return `${label}: press the new key   ${app.mac ? 'x' : 'Del'} no key   ${sameKeys(now, original(cmd)) ? '' : 'Backspace the original   '}Esc cancel`;
     if (why) return `${keyLabel(got)} ${why}   Backspace another   Esc cancel`;
     const lost = losers(app.bindings, cmd, got).map((c) => COMMANDS[c].label);
     if (!lost.length && !app.bindings.has(got) && BUILT_IN[got] && !got.includes(' ')) lost.push(BUILT_IN[got]);
@@ -109,7 +109,7 @@ function capture(app, cmd) {
       got = why = null;
       return show(), false;
     }
-    if (plain && !got && k.name === 'delete') return done([], `${label} has no key now`);
+    if (plain && !got && (k.name === 'delete' || (app.mac && k.name === 'x'))) return done([], `${label} has no key now`);
     if (plain && k.name === 'enter') return got && !why ? done([got], `${label}: ${keyLabel(got)}`) : false;
     const id = keyId(k);
     if (got && !got.includes(' ') && (!why || pairsFrom(app.bindings, got).length)) {
