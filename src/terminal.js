@@ -173,9 +173,11 @@ export class TermSession {
 
   // The wheel over the pane: for the program if it takes the mouse, as arrow
   // keys if it only fills the screen (less, man), else through the output.
-  wheel(dir, x, y) {
+  // `arrows` is false on Windows, whose console may not tell us that a program
+  // takes the mouse: arrows would then go through its history.
+  wheel(dir, x, y, arrows = true) {
     if (this.wantsMouse) return this.sendMouse(dir < 0 ? 64 : 65, x, y);
-    if (this.fullScreen) return this.send(`\x1b${this.appCursor ? 'O' : '['}${dir < 0 ? 'A' : 'B'}`.repeat(3));
+    if (this.fullScreen && arrows) return this.send(`\x1b${this.appCursor ? 'O' : '['}${dir < 0 ? 'A' : 'B'}`.repeat(3));
     this.scrollLines(3 * dir);
   }
 

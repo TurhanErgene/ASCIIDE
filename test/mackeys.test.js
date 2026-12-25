@@ -145,3 +145,16 @@ test('ESC f is Option+Right only in terminal apps that send it so', () => {
     }
   }
 });
+
+test('Windows programs get classic keys: its console drops the exact ones', () => {
+  const { app } = makeApp(false, null);
+  app.kbd = 'kitty';
+  assert.equal(app.exactKeys('win32'), false);
+  assert.equal(app.exactKeys('linux'), true);
+  const sent = [];
+  app.terms[0].send = (d) => sent.push(d);
+  app.terms[0].kitty = true;
+  app.exactKeys = () => false;
+  press(app, '\x1b[99;5u');
+  assert.deepEqual(sent, ['\x03']);
+});

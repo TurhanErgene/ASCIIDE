@@ -920,7 +920,7 @@ export class App {
       if (own) return TERM_KEYS[k.name](this);
       // It was a plain Ctrl+T for the shell after all: deliver both keys.
       const t = this.curTerm();
-      if (t) t.send(encodeForPty(c.passthrough, { kitty: t.kitty }));
+      if (t) t.send(encodeForPty(c.passthrough, { kitty: t.kitty && this.exactKeys() }));
       return this.onKey(k);
     }
     const again = this.matchPrefix(k)?.what === c.what;
@@ -959,7 +959,7 @@ export class App {
         return this.flash('it has ended   F5 runs it again   Enter goes back to the editor');
       }
       t.scrollToBottom();
-      return t.send(encodeForPty(k, { appCursor: t.appCursor, kitty: t.kitty }));
+      return t.send(encodeForPty(k, { appCursor: t.appCursor, kitty: t.kitty && this.exactKeys() }));
     }
     if (this.focus === 'explorer') {
       if (k.name === 'paste') return;
@@ -1215,7 +1215,7 @@ export class App {
       if (!t) return;
       if (this.copy?.byMouse) this.copy = null;
       if (this.copy?.t === t) this.copy.y = Math.max(0, Math.min(this.copy.last, this.copy.y + n));
-      else t.wheel(m.wheel, m.x - p.rect.x, m.y - p.rect.y);
+      else t.wheel(m.wheel, m.x - p.rect.x, m.y - p.rect.y, process.platform !== 'win32');
     }
   }
 
@@ -1602,8 +1602,14 @@ export class App {
     }
   }
 
+  // Can programs in a terminal pane get keys in the kitty form? The console of
+  // Windows between us and them drops it, so there they get the classic bytes.
+  exactKeys(platform = process.platform) {
+    return this.kbd === 'kitty' && platform !== 'win32';
+  }
+
   makeTerm(opts) {
-    return new TermSession({ exactKeys: () => this.kbd === 'kitty', ...opts });
+    return new TermSession({ exactKeys: () => this.exactKeys(), ...opts });
   }
 
   closeTerminal() {
