@@ -126,8 +126,8 @@ test('the Alt letters', () => {
 test('a key shared by context keeps its other half', () => {
   const { map } = buildBindings();
   assert.deepEqual(losers(map, 'editor.jumpUp', 'alt+up'), ['editor.moveLineUp']);
-  assert.deepEqual(rebind(map, 'editor.moveLineUp', ['alt+m']), [['alt+up', ['focus.up']], ['alt+m', ['editor.moveLineUp']]]);
-  assert.deepEqual(rebind(map, 'editor.jumpUp', ['alt+up']), [['alt+pageup', null], ['alt+up', ['editor.jumpUp', 'focus.up']]]);
+  assert.deepEqual(rebind(map, 'editor.moveLineUp', ['alt+m']), [['alt+up', ['focus.up']], ['ctrl+k up', null], ['alt+m', ['editor.moveLineUp']]]);
+  assert.deepEqual(rebind(map, 'editor.jumpUp', ['alt+up']), [['ctrl+k pageup', null], ['alt+pageup', null], ['alt+up', ['editor.jumpUp', 'focus.up']]]);
 });
 
 test('settings text: written where the key already is, comments and line ends stay', () => {

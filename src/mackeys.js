@@ -83,13 +83,13 @@ export function asArrow(k) {
   return name ? { name, ctrl: false, alt: true, shift: false, raw: k.raw } : null;
 }
 
-// Key names as a Mac has them: "Alt+T" -> "Option+T", and "Ctrl+PgUp" ->
-// "fn+Ctrl+Up", as a MacBook has no page keys. Pairs such as "PgUp/PgDn" and
+// Key names as a MacBook has them, which has no page keys: "Ctrl+PgUp" ->
+// "fn+Ctrl+Up". Alt stays Alt: many a Mac has that on its option key too. Pairs such as "PgUp/PgDn" and
 // "Shift+PgUp / Shift+PgDn" become "fn+Up/Down" and "fn+Shift+Up/Down".
 const PAGES = /((?:(?:Ctrl|Alt|Option|Shift)\+)*)P(?:g|age)(Up|Down|Dn)(?:(\s*\/\s*)(?:(?:Ctrl|Alt|Option|Shift)\+)*(?:P(?:g|age))?(Up|Down|Dn)\b)?/g;
 const page = (s) => (s === 'Up' ? s : 'Down');
 export const macNames = (text) =>
-  text.replace(PAGES, (_, mods, a, sep, b) => `fn+${mods}${page(a)}${b ? `/${page(b)}` : ''}`).replace(/\bAlt\+/g, 'Option+');
+  text.replace(PAGES, (_, mods, a, sep, b) => `fn+${mods}${page(a)}${b ? `/${page(b)}` : ''}`);
 
 // The same for a text in columns: the gaps after longer names shrink.
 export const macColumns = (text) =>
@@ -97,3 +97,7 @@ export const macColumns = (text) =>
     const now = macNames(words);
     return gap ? now + ' '.repeat(Math.max(2, gap.length - now.length + words.length)) : now;
   });
+
+// Apple's Terminal leaves Alt out of Alt+Up / Down and sends the page keys
+// without Ctrl, or not at all with Alt or Shift: such a key id never arrives.
+export const lostKey = (app, id) => app === 'Apple_Terminal' && /^(?:alt\+(?:shift\+)?(?:up|down)|(?:ctrl\+|alt\+|shift\+)+page(?:up|down))$/.test(id);

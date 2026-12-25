@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { Doc } from './editor.js';
 import { keyLabel } from './keybindings.js';
-import { keysOf } from './keys.js';
 import { T } from './theme.js';
 import { strWidth, truncate } from './width.js';
 
@@ -188,10 +187,15 @@ export class Coach {
   keys() {
     const a = this.app;
     return {
-      letter: (what) => `Alt+${a.key(what)}`,
+      letter: (what) => {
+        const l = a.key(what);
+        if (!a.mac) return `Alt+${l}`;
+        // Option may type signs; these work whatever the terminal is set to.
+        const ctrl = ['terminal', 'explorer', 'open'].includes(what) && /^[teo]$/i.test(l);
+        return `Alt+${l} (or Ctrl+${ctrl ? '' : 'K '}${l})`;
+      },
       cmd: (cmd, best) => {
-        const have = keysOf(a.bindings, cmd);
-        const key = have.includes(best) ? best : have[0];
+        const key = a.keyOf(cmd, best);
         return key ? keyLabel(key) : `${a.key('palette')} (no key is set for this)`;
       },
     };
@@ -201,7 +205,7 @@ export class Coach {
   lines() {
     const quit = `Alt+${this.app.key('quit')} leaves`;
     if (this.stage === 'intro') {
-      return ['PRACTISE THE KEYS', `${this.all.length} small tasks in the real Asciide. Nothing here touches your own files.`, '1  show me the keys      2  from memory, a hint after a while      Esc  leave'];
+      return ['PRACTISE THE KEYS', this.app.mac ? `${this.all.length} small tasks, in files of their own. Alt is your option key.` : `${this.all.length} small tasks in the real Asciide. Nothing here touches your own files.`, '1  show me the keys      2  from memory, a hint after a while      Esc  leave'];
     }
     if (this.stage === 'end') {
       const good = this.results.length - this.missed.length;

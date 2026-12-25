@@ -78,6 +78,11 @@ export const DEFAULT_BINDINGS = {
   'alt+right': ['focus.right'],
   'alt+up': ['editor.moveLineUp', 'focus.up'],
   'alt+down': ['editor.moveLineDown', 'focus.down'],
+  // For Apple's Terminal, which sends Alt+Up as Up and drops Alt+PgUp.
+  'ctrl+k up': ['editor.moveLineUp'],
+  'ctrl+k down': ['editor.moveLineDown'],
+  'ctrl+k pageup': ['editor.jumpUp'],
+  'ctrl+k pagedown': ['editor.jumpDown'],
   'alt+shift+up': ['editor.copyLineUp'],
   'alt+shift+down': ['editor.copyLineDown'],
   'ctrl+p': ['file.quickOpen'],

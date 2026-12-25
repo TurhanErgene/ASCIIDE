@@ -10,7 +10,7 @@ import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
 import { COACH_MIN_H, COACH_ROWS } from './learn.js';
-import { asAlt, arrowsAreEsc, asArrow, macColumns, macNames, macTerminal, optionSigns, readLayout } from './mackeys.js';
+import { asAlt, arrowsAreEsc, asArrow, lostKey, macColumns, macNames, macTerminal, optionSigns, readLayout } from './mackeys.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
 import { configPath, ensureConfigFile, loadConfig, normalize, parseJsonc, saveEdit, setValue } from './config.js';
@@ -278,15 +278,18 @@ Settings
   shell) previews each theme as you move; Enter keeps it, Esc goes back.
 
 On a Mac
-  Alt is the Option key. Option with one of Asciide's letters works as Alt,
-  though it would type a sign; "optionKeys": false in the settings lets it type.
+  Alt is the option key, marked alt, option or both. With
+  one of Asciide's letters it works as Alt, though it would type a sign; "optionKeys": false in the settings lets it type.
   A letter whose Option key waits for the next one (an accent) cannot: press
   Ctrl+K and then the letter (in a shell: Ctrl+T for terminals, F1 for the
-  rest). In a shell Option+Left / Right go by word, elsewhere they move the
+  rest). In a shell Alt+Left / Right go by word, elsewhere they move the
   focus. Or make Option always Alt; it then types no signs at all, such as @
   or [ on some keyboards:
   Terminal: Settings > Profiles > Keyboard > Use Option as Meta key.
   iTerm2: Settings > Profiles > Keys > Left Option key: Esc+.
+  Apple's Terminal does not pass on every key. There, Ctrl+K then Up / Down
+  moves the line, Ctrl+K then PgUp / PgDn moves 20 lines, and Alt+{terminal} or
+  Alt+{window} then < > goes to the previous or next one.
   F1 to F12 need fn on most MacBooks. fn+Up / fn+Down are Page Up / Page Down,
   which a full-size keyboard has as keys; fn+Left / fn+Right are Home / End.
 
@@ -398,6 +401,7 @@ export class App {
     this.truecolor = hasTruecolor(); // of the terminal showing us
     this.prefix = {};
     this.mac = false; // is the keyboard a Mac's?
+    this.macApp = null; // the terminal app on it
     this.keyLayout = null; // what Option types on it (mackeys.js)
     this.optionMap = null;
     this.escArrows = true; // does its terminal send Option+Right as ESC f?
@@ -480,6 +484,7 @@ export class App {
   // `mac` is the terminal app on a Mac, or false. Learn what Option types there.
   useMac(mac) {
     this.mac = !!mac;
+    this.macApp = mac || null;
     this.escArrows = arrowsAreEsc(mac);
     this.metaSeen = false;
     if (mac) readLayout().then((l) => l && this.setLayout(l));
@@ -1788,6 +1793,15 @@ export class App {
     return this.names('Alt+');
   }
 
+  // The key of a command to show: one that the terminal in use lets through,
+  // the user's own before those from the start.
+  keyOf(cmd, best = null) {
+    const all = keys.keysOf(this.bindings, cmd);
+    const own = (id) => !Object.hasOwn(DEFAULT_BINDINGS, id);
+    const have = [...all.filter(own), ...all.filter((id) => !own(id))];
+    return have.includes(best) ? best : have.find((id) => !lostKey(this.macApp, id)) ?? have[0] ?? null;
+  }
+
   // Key names in a text, as they are on the keyboard in use.
   names(text) {
     return this.mac ? macNames(text) : text;
@@ -1797,7 +1811,7 @@ export class App {
     const have = this.wins.findIndex((d) => d && d.title === 'keys' && !d.file);
     if (have >= 0) return this.selectWindow(have);
     const text = HELP.replace(/\{(\w+)\}/g, (_, w) => (w === 'path' ? configPath().replace(/\\/g, '/') : this.key(w)));
-    this.placeDoc(new Doc({ title: 'keys', text: this.mac ? macColumns(text).replace('Why Alt?', 'Why Option?').replace('d / Del', 'd      ') : text, readOnly: true }));
+    this.placeDoc(new Doc({ title: 'keys', text: this.mac ? macColumns(text).replace('d / Del', 'd      ') : text, readOnly: true }));
   }
 
   closeWindow() {
@@ -2552,8 +2566,9 @@ export class App {
     return this.commandList().map((it) => {
       const id = normalizeKey(it.keys);
       const cmd = Object.hasOwn(DEFAULT_BINDINGS, id) ? DEFAULT_BINDINGS[id][0] : null;
-      if (!cmd || this.bindings.get(id)?.includes(cmd)) return it;
-      return { ...it, keys: keys.keysOf(this.bindings, cmd).map(bindingLabel)[0] || '' };
+      if (!cmd || (this.bindings.get(id)?.includes(cmd) && !lostKey(this.macApp, id))) return it;
+      const key = this.keyOf(cmd);
+      return { ...it, keys: key ? bindingLabel(key) : '' };
     });
   }
 
@@ -2594,6 +2609,8 @@ export class App {
       { label: 'Edit: Go to line, or +50 / -50 lines from here', keys: 'Ctrl+G', run: () => (this.curDoc() ? this.gotoLineBar() : this.flash('no file open')) },
       { label: `Edit: Move ${this.cfg.jumpLines} lines down`, keys: 'Alt+PgDn', run: () => this.jumpLines(1) },
       { label: `Edit: Move ${this.cfg.jumpLines} lines up`, keys: 'Alt+PgUp', run: () => this.jumpLines(-1) },
+      { label: 'Edit: Move the line up', keys: 'Alt+Up', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineUp')) : this.flash('no file open')) },
+      { label: 'Edit: Move the line down', keys: 'Alt+Down', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineDown')) : this.flash('no file open')) },
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
       { label: 'Edit: Undo the last rename or replace in files', keys: '', run: () => refs.undo(this) },
@@ -2855,7 +2872,7 @@ export class App {
     ];
     if (this.session) rows.splice(7, 0, [cs('detach'), '', 'detach', 'keeps running; "acd" brings it back']);
     const f1 = `F1${this.mac ? ' (or fn+F1)' : ''} finds every command and its key`;
-    const footer = process.platform === 'darwin' ? 'Option types signs? Press Ctrl+K, then the letter' : 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
+    const footer = process.platform === 'darwin' ? 'Alt = option key. Or press Ctrl+K, then the letter' : 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
     const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
     const wide = r.w >= keyW + 51;
     const rowW = (wide ? 49 : 20) + keyW;
@@ -2926,7 +2943,7 @@ export class App {
     }
     const list = [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`);
     const letters = this.afterCtrlK(first).map((w) => this.key(w)).join(' ');
-    if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with ${this.mac ? 'Option' : 'Alt'}`);
+    if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with Alt`);
     return list.join('   ') + `   ${K('esc')} cancel`;
   }
 
@@ -2967,7 +2984,7 @@ export class App {
     if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('p')} pull ${K('P')} push ${K('b')} branch  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
     if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy && this.curTerm()?.run) return `${K('F5')} run again ${K('Shift+F5')} stop ${K('Ctrl+F5')} choose ${K('F4')} next error ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
-    if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
+    if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close${lostKey(this.macApp, 'ctrl+pageup') ? ` ${K('>')} next ` : `  ${K('Ctrl+PgUp/Dn')} switch`} ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
     if (this.focus === 'editor' && this.curDoc()) {
       const hints = [['Ctrl+S', 'save'], ['F5', 'run'], ['Ctrl+F', 'find'], ['Ctrl+G', 'line'], ['Ctrl+W', 'close'], ['Alt+1-9', 'window'], ['Ctrl+J', 'term'], ['Ctrl+B', 'side'], ['F1', 'cmds']];
       if (conflicts.conflictsOf(this.curDoc()).length) hints.unshift(['Ctrl+K M', 'solve conflicts']);

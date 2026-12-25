@@ -89,8 +89,10 @@ session keeps the version it started with.
 
 The status bar shows the keys for whatever has the focus. `F1` opens the
 command palette, where every command shows its key and *Help: List all key
-bindings* has the full list. On a Mac, Asciide itself says `Option` for `Alt`, and
-`fn+Up` / `fn+Down` for `PgUp` / `PgDn`.
+bindings* has the full list. On a Mac, `Alt` is the option key, and Asciide
+itself says `fn+Up` / `fn+Down` for `PgUp` / `PgDn`. Apple's Terminal does not pass
+on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up` /
+`Down` moves the line, and `Ctrl+K` then `PgUp` / `PgDn` moves 20 lines.
 
 | Key | Does |
 | --- | --- |
