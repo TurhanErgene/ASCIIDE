@@ -266,9 +266,9 @@ function distance(a, b) {
   return Math.hypot(...x.map((v, i) => v - y[i])) * 100;
 }
 
-test('ember, dusk and phosphor keep the kinds of words clearly apart', () => {
+test('ember, dusk, fjord and phosphor keep the kinds of words clearly apart', () => {
   const kinds = ['foreground', 'keyword', 'string', 'comment', 'number', 'function', 'type', 'namedConstant', 'operator', 'property'];
-  for (const name of ['ember', 'dusk', 'phosphor']) {
+  for (const name of ['ember', 'dusk', 'fjord', 'phosphor']) {
     for (const rich of [true, false]) {
       const c = themeColors(name, {}, rich);
       for (const [i, a] of kinds.entries()) {

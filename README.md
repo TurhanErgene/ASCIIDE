@@ -28,7 +28,7 @@ any server you can SSH into, with VS Code-like keys.
   the folder again
 - **Finds secrets:** with [pwnls](https://github.com/TurhanErgene/pwnls), it marks
   API keys and `.env` files and asks before you commit one
-- **Nine colour themes,** dark, light and high contrast
+- **Ten colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
 Tested on Windows and Linux. On macOS every test passes, on screen too, but

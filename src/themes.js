@@ -105,6 +105,22 @@ const dusk = {
   type: '#58dcec', namedConstant: '#ffe08a', operator: '#b3a3c4', property: '#d3acff',
 };
 
+// Slate grey and quiet, with the colours of cold water, moss and rowan berries.
+const fjord = {
+  background: '#23282f', foreground: '#e3e8ed', cursor: '#8fd0dc',
+  accent: '#8fd0dc', onAccent: '#14191e', border: '#566370', title: '#a0acb8',
+  bar: '#343c46', barText: '#d5dce3', barDim: '#aab5c0', key: '#ecc987',
+  explorer: '#abca92', editor: '#8fd0dc', terminal: '#ecc987', chord: '#dba6c8',
+  flash: '#f6e2b4', error: '#8f2b36', errorText: '#ffffff', tab: '#465462', tabText: '#ffffff',
+  folder: '#94bce6', selection: '#35566e', selectionText: '#ffffff', selectionDim: '#39424d',
+  text: '#d5dce3', dim: '#8b98a5', gutter: '#72808d', match: '#665523', matchText: '#fff6d8',
+  input: '#424c58', inputText: '#ffffff', overlay: '#2d343d', overlayText: '#dde3e9', overlayDim: '#aab5c0',
+  added: '#abca92', removed: '#f0929a', warning: '#ecc987',
+  keyword: '#b0a8f0', string: '#a6cc7a', comment: '#84919e', number: '#e6a3cf', constant: '#f0929a',
+  function: '#8fd0dc', tag: '#94bce6', heading: '#ecc987',
+  type: '#4cc9a0', namedConstant: '#f2b48e', operator: '#b5ad8c', property: '#f0dc96',
+};
+
 // An old green screen, with amber and cyan to tell words apart.
 const phosphor = {
   background: '#06120a', foreground: '#c9f0cd', cursor: '#d7ff9a',
@@ -200,6 +216,7 @@ export const THEMES = {
   midnight: { about: 'dark, deep blue', colors: midnight },
   ember: { about: 'dark, warm brown and orange', colors: ember, low: { selection: 52, border: 240 } },
   dusk: { about: 'dark, violet and pink', colors: dusk, low: { selection: 54, tab: 240 } },
+  fjord: { about: 'dark, calm slate grey', colors: fjord, low: { selection: 24, error: 88 } },
   phosphor: { about: 'dark, green screen', colors: phosphor, low: { border: 22, tab: 22, tabText: 231, selectionText: 231, error: 88 } },
   pwn: { about: 'dark, neon green on black', colors: pwn, logo: SKULL, low: { border: 22, bar: 234, tab: 22, tabText: 231, selection: 22, selectionDim: 235, match: 52, error: 88 } },
   daylight: { about: 'light, white', colors: daylight, low: { key: 88, bar: 254 } },
