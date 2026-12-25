@@ -105,20 +105,21 @@ const dusk = {
   type: '#58dcec', namedConstant: '#ffe08a', operator: '#b3a3c4', property: '#d3acff',
 };
 
-// Slate grey and quiet, with the colours of cold water, moss and rowan berries.
-const fjord = {
-  background: '#23282f', foreground: '#e3e8ed', cursor: '#8fd0dc',
-  accent: '#8fd0dc', onAccent: '#14191e', border: '#566370', title: '#a0acb8',
-  bar: '#343c46', barText: '#d5dce3', barDim: '#aab5c0', key: '#ecc987',
-  explorer: '#abca92', editor: '#8fd0dc', terminal: '#ecc987', chord: '#dba6c8',
-  flash: '#f6e2b4', error: '#8f2b36', errorText: '#ffffff', tab: '#465462', tabText: '#ffffff',
-  folder: '#94bce6', selection: '#35566e', selectionText: '#ffffff', selectionDim: '#39424d',
-  text: '#d5dce3', dim: '#8b98a5', gutter: '#72808d', match: '#665523', matchText: '#fff6d8',
-  input: '#424c58', inputText: '#ffffff', overlay: '#2d343d', overlayText: '#dde3e9', overlayDim: '#aab5c0',
-  added: '#abca92', removed: '#f0929a', warning: '#ecc987',
-  keyword: '#b0a8f0', string: '#a6cc7a', comment: '#84919e', number: '#e6a3cf', constant: '#f0929a',
-  function: '#8fd0dc', tag: '#94bce6', heading: '#ecc987',
-  type: '#4cc9a0', namedConstant: '#f2b48e', operator: '#b5ad8c', property: '#f0dc96',
+// Teal and hot pink on near black: #08d9d6, #ff2e63 and #eaeaea, with popups on
+// #252a34. The pink is a little lighter where it is text, to read well.
+const arcade = {
+  background: '#14171d', foreground: '#eaeaea', cursor: '#ff2e63',
+  accent: '#08d9d6', onAccent: '#0b0e13', border: '#2f7d84', title: '#8fb9bd',
+  bar: '#114b54', barText: '#eaeaea', barDim: '#a9d3d5', key: '#ffb3c6',
+  explorer: '#08d9d6', editor: '#08d9d6', terminal: '#ff2e63', chord: '#ff2e63',
+  flash: '#ffe3ea', error: '#a3103a', errorText: '#ffffff', tab: '#14525b', tabText: '#ffffff',
+  folder: '#08d9d6', selection: '#8a1840', selectionText: '#ffffff', selectionDim: '#4d2336',
+  text: '#e0e2e6', dim: '#8d97a8', gutter: '#73809a', match: '#6b5500', matchText: '#fff6d8',
+  input: '#3a4252', inputText: '#ffffff', overlay: '#252a34', overlayText: '#eaeaea', overlayDim: '#a3adbd',
+  added: '#3fe0a0', removed: '#ff6b91', warning: '#ffcf5c',
+  keyword: '#ff5f88', string: '#f2e58c', comment: '#8d97a8', number: '#ffa552', constant: '#ff8a70',
+  function: '#08d9d6', tag: '#ff5f88', heading: '#08d9d6',
+  type: '#86b4ff', namedConstant: '#ffc4b0', operator: '#d9a3b5', property: '#c8a4ff',
 };
 
 // An old green screen, with amber and cyan to tell words apart.
@@ -216,7 +217,7 @@ export const THEMES = {
   midnight: { about: 'dark, deep blue', colors: midnight },
   ember: { about: 'dark, warm brown and orange', colors: ember, low: { selection: 52, border: 240 } },
   dusk: { about: 'dark, violet and pink', colors: dusk, low: { selection: 54, tab: 240 } },
-  fjord: { about: 'dark, calm slate grey', colors: fjord, low: { selection: 24, error: 88 } },
+  arcade: { about: 'dark, teal and hot pink', colors: arcade, low: { background: 233, overlay: 235, border: 30, bar: 23, tab: 23, selection: 125, selectionDim: 52, error: 88, key: 224, string: 228 } },
   phosphor: { about: 'dark, green screen', colors: phosphor, low: { border: 22, tab: 22, tabText: 231, selectionText: 231, error: 88 } },
   pwn: { about: 'dark, neon green on black', colors: pwn, logo: SKULL, low: { border: 22, bar: 234, tab: 22, tabText: 231, selection: 22, selectionDim: 235, match: 52, error: 88 } },
   daylight: { about: 'light, white', colors: daylight, low: { key: 88, bar: 254 } },
