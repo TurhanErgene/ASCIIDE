@@ -3,7 +3,7 @@
 // arrive (taken by the terminal app, or not sent at all). Run it in a new
 // terminal app before relying on Asciide there.
 import { createInputParser, keyLabel, isOptionSign, optionSetting } from './input.js';
-import { asAlt, onMac, optionSigns, readLayout } from './mackeys.js';
+import { asAlt, macNames, onMac, optionSigns, readLayout } from './mackeys.js';
 import { loadConfig } from './config.js';
 import { ENTER_SCREEN, LEAVE_SCREEN } from './session.js';
 
@@ -51,6 +51,8 @@ export const STEPS = [
   ['PageUp', is('pageup'), 'page up'],
   ['PageDown', is('pagedown'), 'page down'],
   ['Shift+PageUp', is('pageup', { shift: true }), 'scroll a terminal back'],
+  ['Ctrl+PageDown', is('pagedown', { ctrl: true }), 'next window or terminal'],
+  ['Alt+PageDown', is('pagedown', { alt: true }), 'move 20 lines down'],
   ['Tab', is('tab'), 'indent / complete'],
   ['Shift+Tab', is('tab', { shift: true }), 'outdent'],
   ['Delete', is('delete'), 'delete'],
@@ -78,8 +80,9 @@ function describe(k) {
 
 // Pure core, so it can be tested without a terminal.
 export class KeyTest {
-  constructor(steps = STEPS) {
+  constructor(steps = STEPS, { mac = false } = {}) {
     this.steps = steps;
+    this.names = mac ? macNames : (s) => s;
     this.i = 0;
     this.results = []; // { label, use, status: 'ok' | 'other' | 'none', got }
     this.last = '';
@@ -122,7 +125,7 @@ export class KeyTest {
     if (legacy.length) lines.push('', `Arrive without Shift (${legacy.length}), so Asciide sees Ctrl+letter:`, ...legacy.map((r) => `  ${r.label} -> ${r.got}`));
     if (other.length) lines.push('', `Arrive as a different key (${other.length}):`, ...other.map((r) => `  ${r.label} -> ${r.got}   (${r.use})`));
     if (none.length) lines.push('', `Never arrive (${none.length}), taken by the terminal app or not sent:`, ...none.map((r) => `  ${r.label}   (${r.use})`));
-    return lines.join('\n') + '\n';
+    return this.names(lines.join('\n')) + '\n';
   }
 
   render(cols, rows) {
@@ -161,12 +164,12 @@ export class KeyTest {
     while (out.length < rows - 1) out.push('');
     out.length = rows - 1;
     out.push(` last key: ${this.last}`);
-    return out.map((l) => l.slice(0, cols)).join('\r\n');
+    return out.map((l) => this.names(l).slice(0, cols)).join('\r\n');
   }
 }
 
 export function runKeyTest({ input = process.stdin, output = process.stdout } = {}) {
-  const t = new KeyTest();
+  const t = new KeyTest(STEPS, { mac: onMac() });
   const draw = () => output.write('\x1b[H\x1b[2J' + t.render(output.columns || 80, output.rows || 24));
   const finish = () => {
     parser.destroy();

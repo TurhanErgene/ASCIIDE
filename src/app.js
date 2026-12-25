@@ -9,7 +9,8 @@ import { box, inner, tabs } from './ui.js';
 import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
-import { asAlt, arrowsAreEsc, asArrow, macTerminal, optionSigns, readLayout } from './mackeys.js';
+import { COACH_MIN_H, COACH_ROWS } from './learn.js';
+import { asAlt, arrowsAreEsc, asArrow, macColumns, macNames, macTerminal, optionSigns, readLayout } from './mackeys.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
 import { configPath, ensureConfigFile, loadConfig, normalize, parseJsonc, saveEdit, setValue } from './config.js';
@@ -124,6 +125,7 @@ Editing (VS Code keys)
                      too, and typing then changes them all. Esc: one again
   Ctrl+F2            select every match at once (Ctrl+Shift+L too, where the
                      terminal sends it)
+  "acd learn" in a terminal outside Asciide is a short game to practise the keys.
   F1 > "Help: List all key bindings" shows every key. To change one:
   F1 > "Settings: Change keys" (Ctrl+K Ctrl+S outside a shell), Enter on the
   command, press the new key, Enter.
@@ -285,7 +287,8 @@ On a Mac
   or [ on some keyboards:
   Terminal: Settings > Profiles > Keyboard > Use Option as Meta key.
   iTerm2: Settings > Profiles > Keys > Left Option key: Esc+.
-  F1 to F12 need fn on most MacBooks.
+  F1 to F12 need fn on most MacBooks. fn+Up / fn+Down are Page Up / Page Down,
+  which a full-size keyboard has as keys; fn+Left / fn+Right are Home / End.
 
 Why Alt?
   Most terminal apps (Windows Terminal, GNOME Terminal, kitty, ...) keep
@@ -401,6 +404,7 @@ export class App {
     this.metaSeen = false; // Option arrives as Alt here
     const msg = this.applyConfig(loadConfig(), true);
     if (msg) this.flash(msg);
+    this.coach = null; // gives the tasks in `acd learn` (learn.js)
     this.keylog = env('_KEYLOG') || null; // debug: append every parsed key to this file
   }
 
@@ -628,6 +632,7 @@ export class App {
     }
     if (k.response) return this.onResponse(k);
     if (this.mac) k = this.macKey(k);
+    if (this.coach?.onKey(k)) return this.requestRender();
     if (k.name === 'mouse') {
       this.onMouse(k.mouse);
       return this.requestRender();
@@ -672,6 +677,7 @@ export class App {
       }
       if (process.platform === 'darwin') this.optionHint(k);
     }
+    this.coach?.tick();
     this.requestRender();
   }
 
@@ -862,7 +868,7 @@ export class App {
       'Commands you can bind:',
       ...Object.entries(COMMANDS).map(([c, v]) => `  ${c.padEnd(26)} ${v.label}`),
     );
-    const doc = new Doc({ title: 'keys', text: rows.join('\n'), readOnly: true });
+    const doc = new Doc({ title: 'keys', text: this.mac ? macColumns(rows.join('\n')) : rows.join('\n'), readOnly: true });
     const i = this.wins.findIndex((w) => w?.title === 'keys' && w.readOnly);
     if (i >= 0) {
       this.wins[i] = doc;
@@ -1534,6 +1540,7 @@ export class App {
   }
 
   flash(text, ms = 3500) {
+    text = this.names(text);
     const error = text.startsWith('! ');
     this.note = { text: error ? text.slice(2) : text, error, until: Date.now() + ms };
     setTimeout(() => this.requestRender(), ms + 100).unref?.();
@@ -1775,17 +1782,22 @@ export class App {
     if (this.wins.includes(doc)) this.lspFor(doc); // start the language server early, for errors
   }
 
-  // How to write a global key on screen: Ctrl+Shift only where this
-  // terminal is known to report it exactly; Alt+ gets through everywhere.
+  // How to write a global key on screen. Alt+ gets through everywhere, while
+  // Ctrl+Shift+T/W are often the terminal app's own tab keys.
   mod() {
-    return 'Alt+'; // Ctrl+Shift+T/W are often the terminal app's own tab keys
+    return this.names('Alt+');
+  }
+
+  // Key names in a text, as they are on the keyboard in use.
+  names(text) {
+    return this.mac ? macNames(text) : text;
   }
 
   openHelp() {
     const have = this.wins.findIndex((d) => d && d.title === 'keys' && !d.file);
     if (have >= 0) return this.selectWindow(have);
     const text = HELP.replace(/\{(\w+)\}/g, (_, w) => (w === 'path' ? configPath().replace(/\\/g, '/') : this.key(w)));
-    this.placeDoc(new Doc({ title: 'keys', text, readOnly: true }));
+    this.placeDoc(new Doc({ title: 'keys', text: this.mac ? macColumns(text).replace('Why Alt?', 'Why Option?') : text, readOnly: true }));
   }
 
   closeWindow() {
@@ -2190,6 +2202,13 @@ export class App {
     if (preset) update(preset);
   }
 
+  jumpLines(dir) {
+    const d = this.curDoc();
+    if (!d) return this.flash('no file open');
+    this.focusEditor();
+    d.jump(dir * this.cfg.jumpLines, this.editorPageH());
+  }
+
   gotoLineBar() {
     const d = this.curDoc();
     if (!d) return;
@@ -2526,6 +2545,10 @@ export class App {
 
   // The palette's list. A key in it that the user changed shows as it is now.
   commands() {
+    return this.boundCommands().map((it) => ({ ...it, keys: this.names(it.keys) }));
+  }
+
+  boundCommands() {
     return this.commandList().map((it) => {
       const id = normalizeKey(it.keys);
       const cmd = Object.hasOwn(DEFAULT_BINDINGS, id) ? DEFAULT_BINDINGS[id][0] : null;
@@ -2568,7 +2591,9 @@ export class App {
       { label: 'Search: Replace in all files', keys: `${P}${this.key('search')} Tab`, run: () => this.openSearch(true) },
       { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
-      { label: 'Edit: Go to line', keys: 'Ctrl+G', run: () => this.gotoLineBar() },
+      { label: 'Edit: Go to line, or +50 / -50 lines from here', keys: 'Ctrl+G', run: () => (this.curDoc() ? this.gotoLineBar() : this.flash('no file open')) },
+      { label: `Edit: Move ${this.cfg.jumpLines} lines down`, keys: 'Alt+PgDn', run: () => this.jumpLines(1) },
+      { label: `Edit: Move ${this.cfg.jumpLines} lines up`, keys: 'Alt+PgUp', run: () => this.jumpLines(-1) },
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
       { label: 'Edit: Undo the last rename or replace in files', keys: '', run: () => refs.undo(this) },
@@ -2598,6 +2623,7 @@ export class App {
       { label: 'View: Redraw the screen', keys: 'Ctrl+L', run: () => this.repaint() },
       { label: 'Explorer: Refresh', keys: 'R', run: () => (forgetFiles(), this.explorer.refresh(), this.explorer.marks.poll(true)) },
       { label: 'Help: Keyboard reference', keys: '', run: () => this.openHelp() },
+      { label: 'Help: Practise the keys (a short game)', keys: '', run: () => this.flash(this.coach ? 'you are in it' : `detach (Alt+${this.key('detach')}), then run: acd learn`, 10000) },
       { label: 'Help: List all key bindings', keys: '', run: () => this.showKeys() },
       { label: 'Settings: Open settings file', keys: '', run: () => this.openSettings() },
       { label: 'Settings: Change keys', keys: 'Ctrl+K Ctrl+S', run: () => keys.open(this) },
@@ -2616,7 +2642,7 @@ export class App {
     const W = this.scr.cols;
     const H = this.scr.rows;
     const y = 1;
-    const h = H - 2;
+    const h = H - 2 - (this.coach ? COACH_ROWS : 0);
     const L = { side: null, editor: null, panel: null };
     let sw = 0;
     const want = this.cfg?.sidebarWidth ? Math.min(this.cfg.sidebarWidth, W - 30) : clamp(Math.round(W * 0.22), 24, 36);
@@ -2690,8 +2716,9 @@ export class App {
     scr.clear();
     const W = scr.cols;
     const H = scr.rows;
-    if (W < 40 || H < 12) {
-      scr.text(0, 0, truncate(`Asciide needs at least 40x12 (now ${W}x${H})`, W), T.error);
+    const minH = this.coach ? COACH_MIN_H : 12;
+    if (W < 40 || H < minH) {
+      scr.text(0, 0, truncate(`Asciide needs at least 40x${minH} (now ${W}x${H})`, W), T.error);
       return scr.flush(null);
     }
     this.fixFocus();
@@ -2712,10 +2739,11 @@ export class App {
     if (this.comp && cursor && this.focus === 'editor') this.comp.render(scr, cursor, { x: 0, y: 1, w: W, h: H - 2 });
     else if (this.hover && cursor && this.focus === 'editor') this.drawHover(cursor, { x: 0, y: 1, w: W, h: H - 2 });
     const statusCursor = this.drawStatus(W, H);
-    if (this.searchOpen) cursor = this.search.render(scr);
+    if (this.searchOpen) cursor = this.search.render(scr, (s) => this.names(s));
     else if (this.palette) cursor = this.palette.render(scr);
     else if (this.textIn) cursor = statusCursor;
     else if (this.prompt || this.chord || this.pair) cursor = null;
+    this.coach?.render(scr, H - 1 - COACH_ROWS);
     scr.flush(cursor);
   }
 
@@ -2822,17 +2850,18 @@ export class App {
       [cs('open'), '', 'open file', 'fuzzy search by name'],
       [cs('search'), '', 'search', 'in every file, F4 next result'],
       [cs('git'), '', 'git', 'commit, push, branches'],
-      [cs('palette'), '', 'commands', 'type to filter'],
+      [cs('palette'), '', 'commands', 'all of them, with their keys'],
       [cs('quit'), '', 'quit', ''],
     ];
-    if (this.session) rows.splice(7, 0, [`Alt+${this.key('detach')}`, '', 'detach', 'keeps running; "acd" brings it back']);
+    if (this.session) rows.splice(7, 0, [cs('detach'), '', 'detach', 'keeps running; "acd" brings it back']);
+    const f1 = `F1${this.mac ? ' (or fn+F1)' : ''} finds every command and its key`;
     const footer = process.platform === 'darwin' ? 'Option types signs? Press Ctrl+K, then the letter' : 'Ctrl+Shift+<key> works too where the terminal app does not use it itself';
     const keyW = Math.max(...rows.map((row) => row[0].length)) + 1;
     const wide = r.w >= keyW + 51;
     const rowW = (wide ? 49 : 20) + keyW;
     const showArt = r.h >= ART.length + rows.length + 3 && r.w >= ART[0].length + 2;
     const showTag = showArt && r.h >= ART.length + rows.length + 6;
-    const total = (showArt ? ART.length + 1 : 0) + (showTag ? 2 : 0) + rows.length + 2;
+    const total = (showArt ? ART.length + 1 : 0) + (showTag ? 2 : 0) + rows.length + 3;
     let y = r.y + Math.max(0, Math.floor((r.h - total) / 2));
     const center = (w) => r.x + Math.max(0, Math.floor((r.w - w) / 2));
     if (showArt) {
@@ -2855,14 +2884,16 @@ export class App {
       y++;
     }
     y++;
-    if (y < r.y + r.h) s.text(center(Math.min(footer.length, r.w)), y, truncate(footer, r.w), T.dim);
+    for (const [line, style] of [[f1, T.text], [footer, T.dim]]) {
+      if (y < r.y + r.h) s.text(center(Math.min(line.length, r.w)), y++, truncate(line, r.w), style);
+    }
   }
 
   // Draw text containing K() key markers; returns columns used.
   drawHint(x, y, maxW, markup, base = T.bar) {
     let used = 0;
     let key = false;
-    for (const part of markup.split(/([\u0001\u0002])/)) {
+    for (const part of this.names(markup).split(/([\u0001\u0002])/)) {
       if (part === '\u0001') key = true;
       else if (part === '\u0002') key = false;
       else if (part) used += this.scr.text(x + used, y, part, key ? T.barKey : base, maxW - used);
@@ -2871,7 +2902,7 @@ export class App {
   }
 
   hintWidth(markup) {
-    return strWidth(markup.replace(/[\u0001\u0002]/g, ''));
+    return strWidth(this.names(markup).replace(/[\u0001\u0002]/g, ''));
   }
 
   chordHint(c) {
@@ -2895,7 +2926,7 @@ export class App {
     }
     const list = [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`);
     const letters = this.afterCtrlK(first).map((w) => this.key(w)).join(' ');
-    if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with Alt`);
+    if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with ${this.mac ? 'Option' : 'Alt'}`);
     return list.join('   ') + `   ${K('esc')} cancel`;
   }
 
@@ -2906,7 +2937,7 @@ export class App {
       if (this.copy?.byMouse) return 'copied   Esc or any key lets go of the selection';
       if (this.copy) return this.copy.status();
       if (t.run && !t.scrolledBack) return `${t.exited ? 'ended' : 'running'}: ${t.run.cmd}`;
-      return (t.title || t.shellName) + (t.scrolledBack ? '    [scrollback - Shift+PgDn or type to return]' : '');
+      return (t.title || t.shellName) + (t.scrolledBack ? this.names('    [scrollback - Shift+PgDn or type to return]') : '');
     }
     if (this.focus === 'explorer' && this.sideView === 'git') {
       const st = this.git.st;
@@ -2916,7 +2947,7 @@ export class App {
     }
     if (this.focus === 'explorer') return this.rel(this.explorer.selected?.path || this.cwd);
     const d = this.curDoc();
-    if (!d) return `Enter or Alt+${this.key('explorer')}: browse files    Alt+${this.key('terminal')} then 1-9: terminals`;
+    if (!d) return `Enter or ${this.mod()}${this.key('explorer')}: browse files    ${this.mod()}${this.key('terminal')} then 1-9: terminals`;
     const dg = d.diags.get(d.cy);
     if (dg) return `${dg.sev === 1 ? 'error' : dg.sev === 2 ? 'warning' : 'note'}: ${dg.msg}`;
     const by = d.blame?.rev === d.rev && d.blame.lines[d.cy];
@@ -2931,13 +2962,23 @@ export class App {
   }
 
   // Status bar keys for what has the focus; null means the global ones.
-  focusHints(P, k) {
+  focusHints(P, k, room = Infinity) {
     const sk = (w) => `${P}${k(w)}`;
     if (this.focus === 'explorer' && this.sideView === 'git') return `${K('Enter')} diff ${K('Space')} stage ${K('c')} commit ${K('p')} pull ${K('P')} push ${K('b')} branch  ${sk('explorer')} files ${K('Ctrl+B')} hide  `;
     if (this.focus === 'explorer') return `${K('Enter')} open ${K('a')} new ${K('r')} rename ${K('d')} delete  ${sk('open')} find file ${K('Ctrl+B')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy && this.curTerm()?.run) return `${K('F5')} run again ${K('Shift+F5')} stop ${K('Ctrl+F5')} choose ${K('F4')} next error ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
     if (this.focus === 'terminal' && !this.copy) return `${sk('terminal')} then ${K('n')} new ${K('s')} split ${K('c')} copy ${K('x')} close  ${K('Ctrl+PgUp/Dn')} switch ${K('Ctrl+J')} hide ${K('F1')} cmds  `;
-    if (this.focus === 'editor' && this.curDoc()) return `${conflicts.conflictsOf(this.curDoc()).length ? `${K('Ctrl+K M')} solve conflicts ` : ''}${K('Ctrl+S')} save ${K('F5')} run ${K('Ctrl+F')} find ${K('Ctrl+W')} close ${K('Alt+1-9')} window ${K('Ctrl+J')} term ${K('Ctrl+B')} side ${K('F1')} cmds  `;
+    if (this.focus === 'editor' && this.curDoc()) {
+      const hints = [['Ctrl+S', 'save'], ['F5', 'run'], ['Ctrl+F', 'find'], ['Ctrl+G', 'line'], ['Ctrl+W', 'close'], ['Alt+1-9', 'window'], ['Ctrl+J', 'term'], ['Ctrl+B', 'side'], ['F1', 'cmds']];
+      if (conflicts.conflictsOf(this.curDoc()).length) hints.unshift(['Ctrl+K M', 'solve conflicts']);
+      const text = () => `${hints.map(([key, what]) => `${K(key)} ${what}`).join(' ')}  `;
+      // In a narrow window the ones that F1 lists as well go first.
+      for (const what of ['side', 'window', 'close', 'term', 'save', 'run']) {
+        if (this.hintWidth(text()) < room) break;
+        hints.splice(hints.findIndex((h) => h[1] === what), 1);
+      }
+      return text();
+    }
     return null;
   }
 
@@ -2948,7 +2989,7 @@ export class App {
     if (this.textIn) {
       const ti = this.textIn;
       let x = s.text(0, y, ` ${ti.label} `, T.chord) + 1;
-      const extra = [ti.info?.(), ti.hint].filter(Boolean).join('   ');
+      const extra = [ti.info?.(), ti.hint && this.names(ti.hint)].filter(Boolean).join('   ');
       const ew = extra && W - x > 50 ? Math.min(strWidth(extra) + 2, W - x - 30) : 0;
       if (ew) s.text(W - ew, y, truncate(extra, ew - 1), T.barDim);
       const fw = W - x - ew - 1;
@@ -2957,7 +2998,7 @@ export class App {
     }
     if (this.prompt) {
       const x = s.text(0, y, ' ? ', T.chord);
-      s.text(x + 1, y, truncate(this.prompt.text, W - x - 2), T.flash);
+      s.text(x + 1, y, truncate(this.names(this.prompt.text), W - x - 2), T.flash);
       return;
     }
     if (this.chord) {
@@ -2966,7 +3007,7 @@ export class App {
       return;
     }
     if (this.pair) {
-      const x = s.text(0, y, ` ${bindingLabel(this.pair)} > `, T.chord);
+      const x = s.text(0, y, ` ${this.names(bindingLabel(this.pair))} > `, T.chord);
       this.drawHint(x + 1, y, W - x - 2, this.pairHint(this.pair));
       return;
     }
@@ -2980,14 +3021,14 @@ export class App {
     const P = 'Alt+';
     const k = (w) => K(this.key(w));
     const note = this.note && this.note.until > Date.now() ? this.note : null;
+    const text = note ? note.text : this.context();
+    const need = strWidth(text) + 2;
     // A message, an error under the cursor or who changed the line needs the room more than key hints.
-    const focusLong = note || this.focus === 'editor' && (this.curDoc()?.diags.get(this.curDoc().cy) || this.curDoc()?.blame) ? null : this.focusHints(P, k);
+    const focusLong = note || this.focus === 'editor' && (this.curDoc()?.diags.get(this.curDoc().cy) || this.curDoc()?.blame) ? null : this.focusHints(P, k, W - x - Math.min(need, 28));
     const long = focusLong || `${P} ${k('terminal')} term ${k('window')} win ${k('explorer')} files ${k('search')} find ${k('git')} git ${k('palette')} cmds ${this.session ? `${k('detach')} detach ` : ''}${k('quit')} quit  `;
     const short = `${P}${k('terminal')}${k('window')}${k('explorer')}${k('search')}${k('git')}${k('palette')}${this.session ? k('detach') : ''}${k('quit')} `;
     const kbd = `kbd:${this.kbd}  `;
     let rw = 0;
-    const text = note ? note.text : this.context();
-    const need = strWidth(text) + 2;
     if (focusLong && W - x > this.hintWidth(long) + Math.min(need, 12)) {
       rw = this.hintWidth(long);
       this.drawHint(W - rw, y, rw, long);

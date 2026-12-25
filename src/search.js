@@ -220,7 +220,7 @@ export class SearchView {
     return this.state === 'searching' ? `${m}  (searching ${this.filesSearched}/${this.filesTotal})` : m;
   }
 
-  render(scr) {
+  render(scr, names = (s) => s) {
     const W = scr.cols;
     const H = scr.rows;
     const w = Math.min(120, W - 4);
@@ -260,7 +260,7 @@ export class SearchView {
       : this.at === 'list' ? ' Enter replace   Space leave out   F whole file   O open   Tab back   Esc close '
       : ' Enter next   Up/Down move   Alt+C exact case   Esc close ',
       ' Enter   Tab   Esc ',
-    ].find((s) => w > s.length + 4) || '';
+    ].map(names).find((s) => w > s.length + 4) || '';
     scr.text(x + Math.floor((w - help.length) / 2), y + h - 1, help, T.overlayDim);
 
     const top = Math.max(0, Math.min(this.sel - Math.floor(listH / 2), this.results.length - listH));

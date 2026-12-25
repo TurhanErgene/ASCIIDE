@@ -61,18 +61,24 @@ No compiler is needed: the terminal library ships prebuilt binaries.
 ## Use it
 
 ```sh
-acd               # pick: this folder, a running session, or a recent folder or file
+acd               # pick: this folder, a running session, a recent folder or file, another, or a new one
 acd .             # open this folder, or go back to its running session
 acd notes.md      # open a file
 acd ls            # list running sessions and their numbers
 acd attach 2      # go back to session number 2
 acd kill 2        # end it, with its shells
+acd learn         # practise the keys: a short game with small tasks
 acd keys          # check which keys your terminal lets through
 acd update        # install the newest release
 ```
 
 On a server, install it there and run `ssh -t you@server acd ~/project`.
 `Alt+D` detaches and leaves everything running; the same command brings it back.
+
+On its own, `acd` also has *Open another...*, *New file...* and *New folder...*:
+type a path, or walk there with `Tab` (into a folder) and `Left` (one up).
+*Practise the keys* there is the same game as `acd learn`: small tasks in the real
+Asciide, with the keys shown or from memory, on files that are deleted afterwards.
 
 After updating Asciide, quit (`Alt+Q`, then `y`) and start again: a running
 session keeps the version it started with.
@@ -82,7 +88,9 @@ session keeps the version it started with.
 ## Keys
 
 The status bar shows the keys for whatever has the focus. `F1` opens the
-command palette, where *Help: List all key bindings* has the full list.
+command palette, where every command shows its key and *Help: List all key
+bindings* has the full list. On a Mac, Asciide itself says `Option` for `Alt`, and
+`fn+Up` / `fn+Down` for `PgUp` / `PgDn`.
 
 | Key | Does |
 | --- | --- |

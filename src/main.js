@@ -1,12 +1,13 @@
 import { env } from './env.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import { macColumns, macNames, onMac } from './mackeys.js';
 import { addFolder, forget, samePath } from './recent.js';
 
 const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
 
-  acd                   pick: this folder, a running session, or a folder
-                        or file you had open lately
+  acd                   pick: this folder, a running session, a folder or
+                        file you had open lately, another one, or a new one
   acd .                 open this folder (like "code ."), or go back to
                         the session already running for it
   acd FOLDER | FILE     open a folder, or a file in its folder
@@ -14,6 +15,7 @@ const USAGE = `Asciide - an IDE drawn in ASCII, for any terminal
   acd ls                list running sessions and their numbers
   acd attach [N]        go back to session number N (or by name)
   acd kill N            end session number N (closes its shells)
+  acd learn             practise the keys: a short game with small tasks
   acd keys              check which of Asciide's keys this terminal lets through
   acd update            install the newest release (asks first)
   acd --no-server       run in this terminal only; nothing survives it
@@ -23,9 +25,9 @@ A session keeps running when you detach (Alt+D) or when the connection
 drops, so shells and unsaved files are still there when you come back.
 
 Inside Asciide everything is keyboard driven:
-  Alt+T then 1-9   terminals      Alt+E  explorer    Alt+F  search
-  Alt+W then 1-9   windows        Alt+O  open file   Alt+G  git
-  Alt+P            commands       Alt+D  detach      Alt+Q  quit
+  Alt+T then 1-9     terminals      Alt+E  explorer    Alt+F  search
+  Alt+W then 1-9     windows        Alt+O  open file   Alt+G  git
+  Alt+P              commands       Alt+D  detach      Alt+Q  quit
   Ctrl+Shift+<key> works the same where the terminal sends it.
 
 Environment:
@@ -105,6 +107,13 @@ async function startScreen(noServer) {
     };
     const go = await runStart({ cwd, load, end: endNamed, stamp: codeStamp(), note });
     if (!go) return process.exit(0);
+    note = '';
+    if (go.learn) {
+      // In a process of its own, so that this one can go on afterwards.
+      const { spawn } = await import('node:child_process');
+      await new Promise((done) => spawn(process.execPath, [process.argv[1], 'learn'], { stdio: 'inherit' }).on('exit', done).on('error', (e) => ((note = `could not start it: ${e.message}`), done())));
+      continue;
+    }
     if (go.session) return attach(go.session);
     const gone = [go.folder, go.file].find((p) => p && !fs.existsSync(p));
     if (!gone) return openFolder({ cwd: go.folder, open: go.file, fresh: go.fresh, noServer });
@@ -120,7 +129,7 @@ function notInsideItself() {
   const s = env('_SESSION');
   process.stderr.write(
     `acd: this shell is already inside Asciide${s ? ` (session "${s}")` : ''}.\n` +
-      `  Open files here with Alt+O or the explorer (Alt+E), or detach (Alt+D) and run acd from a normal terminal.\n`,
+      (onMac() ? macNames : String)('  Open files here with Alt+O or the explorer (Alt+E), or detach (Alt+D) and run acd from a normal terminal.\n'),
   );
   process.exit(1);
 }
@@ -133,7 +142,7 @@ function needTTY() {
 }
 
 export async function main(argv) {
-  if (argv.includes('--help') || argv.includes('-h')) return void process.stdout.write(USAGE);
+  if (argv.includes('--help') || argv.includes('-h')) return void process.stdout.write(onMac() ? macColumns(USAGE) : USAGE);
   if (argv.includes('--version') || argv.includes('-v')) {
     const { VERSION, isNewer, loadCheck } = await import('./update.js');
     process.stdout.write(`acd ${VERSION}\n`);
@@ -181,6 +190,10 @@ export async function main(argv) {
 
   needTTY();
   notInsideItself();
+  if (cmd === 'learn') {
+    process.title = 'acd learn';
+    process.exit(await (await import('./learn.js')).runLearn());
+  }
   if (!argv.length || (argv.length === 1 && argv[0] === '--no-server')) {
     process.title = 'acd';
     return startScreen(argv.length > 0 || env('_NO_SERVER') === '1');

@@ -7,7 +7,7 @@ import { parseOne } from '../src/input.js';
 import { numbered } from '../src/session.js';
 import { addFile, addFolder, forget, loadRecent } from '../src/recent.js';
 import { Screen } from '../src/screen.js';
-import { StartScreen, ago, startItems, tidy, typedPath } from '../src/start.js';
+import { StartScreen, ago, create, startItems, tidy, typedPath } from '../src/start.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-recent-'));
 const abs = (...p) => path.resolve(path.sep, ...p);
@@ -36,10 +36,10 @@ test('start screen: what is offered, and a running folder only once', () => {
   const sessions = [session('b', abs('b'), { id: 1, dirty: 1, stamp: 'older' }), session('z', abs('z'), { id: 3 })];
   const items = startItems({ cwd: abs('here'), sessions, recent, stamp: 'a' });
   assert.deepEqual(items.map((i) => `${i.section}: ${i.label}`), [
-    'THIS FOLDER: Open here', 'RUNNING SESSIONS: b', 'RUNNING SESSIONS: z', 'RECENT FOLDERS: old', 'RECENT FILES: x.js',
+    'THIS FOLDER: Open here', 'SOMETHING ELSE: Open another...', 'SOMETHING ELSE: New file...', 'SOMETHING ELSE: New folder...', 'SOMETHING ELSE: Practise the keys', 'RUNNING SESSIONS: b', 'RUNNING SESSIONS: z', 'RECENT FOLDERS: old', 'RECENT FILES: x.js',
   ]);
-  assert.deepEqual(items.map((i) => i.num), [undefined, 1, 3, 4, 5]);
-  assert.match(items[1].note, /1 unsaved, old version/);
+  assert.deepEqual(items.map((i) => i.num), [undefined, undefined, undefined, undefined, undefined, 1, 3, 4, 5]);
+  assert.match(items[5].note, /1 unsaved, old version/);
   const inB = startItems({ cwd: abs('b'), sessions, recent, stamp: 'a' });
   assert.deepEqual(inB.slice(0, 2).map((i) => i.go), [{ session: 'b' }, { folder: abs('b'), fresh: true }]);
 });
@@ -54,7 +54,7 @@ test('start screen: a number opens, Del ends a session after asking', () => {
   assert.equal(press(v, '7'), null);
   assert.equal(v.q, '7', 'other digits filter');
   v = make();
-  assert.equal(press(v, '\x1b[B', '\x1b[3~'), null);
+  assert.equal(press(v, '\x1b[B', '\x1b[B', '\x1b[B', '\x1b[B', '\x1b[B', '\x1b[3~'), null);
   const scr = new Screen(() => {});
   scr.resize(100, 30);
   v.render(scr);
@@ -114,4 +114,64 @@ test('paths: home is ~, words are not paths', () => {
   assert.ok(!tidy(`${home}2`).startsWith('~'));
   assert.equal(typedPath('beta', home), null);
   assert.deepEqual(typedPath('~', home).go, { folder: home });
+});
+
+test('start screen: walk to another folder or file and open it', () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'code', 'deep'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'code2'));
+  fs.writeFileSync(path.join(dir, 'code', 'a.txt'), '');
+  fs.writeFileSync(path.join(dir, '.hidden'), '');
+  const v = new StartScreen(startItems({ cwd: dir, sessions: [], recent: { folders: [], files: [] }, stamp: 'a' }), { cwd: dir });
+  const labels = () => v.items.map((i) => i.label);
+  assert.equal(press(v, 'a', 'n', 'o', 't', 'h', '\r'), null, 'it asks for a path first');
+  assert.equal(v.q, `${tidy(dir)}/`);
+  assert.deepEqual(labels(), [path.basename(dir), 'code/', 'code2/']);
+  assert.deepEqual(press(v, '\r'), { go: { folder: dir } });
+  press(v, 'c', 'o', 'd', 'e');
+  assert.deepEqual(press(v, '\r'), { go: { folder: path.join(dir, 'code') } }, 'the exact name first');
+  press(v, '\t');
+  assert.deepEqual(labels(), ['code', 'deep/', 'a.txt']);
+  assert.deepEqual(press(v, 'a', '\r'), { go: { folder: dir, file: path.join(dir, 'code', 'a.txt') } }, 'a file inside this folder opens in it');
+  press(v, '\x1b[D');
+  assert.equal(v.q, `${tidy(dir)}/code/`, 'Left drops the name');
+  press(v, '\x1b[D');
+  assert.equal(v.q, `${tidy(dir)}/`, 'then goes one up');
+  press(v, '\x15', '~');
+  press(v, '\x1b[D');
+  assert.equal(path.resolve(v.q), path.dirname(os.homedir()), 'up from ~');
+  assert.equal(press(v, '\x1b[3~'), null, 'Del does nothing here');
+  assert.equal(press(v, '\x1b'), null);
+  assert.equal(v.q, '');
+  assert.equal(v.items[0].section, 'THIS FOLDER', 'Esc goes back to the list');
+});
+
+test('start screen: a new file or folder is created, never over an old one', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'old.txt'), 'keep me');
+  const v = new StartScreen(startItems({ cwd: dir, sessions: [], recent: { folders: [], files: [] }, stamp: 'a' }), { cwd: dir });
+  press(v, 'n', 'e', 'w', ' ', 'f', 'i', '\r');
+  assert.equal(v.ask, 'file');
+  assert.equal(press(v, '\r'), null, 'no name yet');
+  assert.equal(press(v, ...'old.txt', '\r'), null);
+  assert.match(v.note, /already there/);
+  assert.throws(() => create({ path: path.join(dir, 'old.txt'), dir: false }), /EEXIST/);
+  assert.equal(fs.readFileSync(path.join(dir, 'old.txt'), 'utf8'), 'keep me');
+  press(v, '\x1b[D', ...'src/new.js');
+  const r = press(v, '\r');
+  const p = path.join(dir, 'src', 'new.js');
+  assert.deepEqual(r, { create: { path: p, dir: false }, go: { folder: dir, file: p } });
+  create(r.create);
+  assert.equal(fs.readFileSync(p, 'utf8'), '');
+  press(v, '\x1b', ...'new fo', '\r', ...'proj');
+  const f = press(v, '\r');
+  assert.deepEqual(f, { create: { path: path.join(dir, 'proj'), dir: true }, go: { folder: path.join(dir, 'proj') } });
+  create(f.create);
+  assert.ok(fs.statSync(path.join(dir, 'proj')).isDirectory());
+  for (const [w, h] of [[80, 24], [24, 8]]) {
+    const scr = new Screen(() => {});
+    scr.resize(w, h);
+    v.render(scr);
+    assert.match(scr.ch.join(''), /proj/, 'the end of the path stays in view');
+  }
 });

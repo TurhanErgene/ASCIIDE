@@ -14,7 +14,8 @@ import { VERSION, newerVersion } from './update.js';
 import { strWidth, truncate } from './width.js';
 
 // The start screen, shown by `acd` without a folder: this folder, running
-// sessions, and the folders and files opened lately.
+// sessions, the folders and files opened lately, and ways to get at any other
+// folder or file, or a new one.
 
 const FILES_SHOWN = 5;
 const count = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -39,8 +40,9 @@ export function ago(at, now = Date.now()) {
 }
 
 // The entries: { section, num, label, detail, note, go, end, forget }. `go` is
-// what to open: { session } | { folder, file?, fresh? }; `end` is the session
-// and `forget` the path that Del is about. Running sessions show their own
+// what to open: { session } | { folder, file?, fresh? } | { learn }; `end` is the session
+// and `forget` the path that Del is about; `ask` (open, file or folder) has a
+// path typed first. Running sessions show their own
 // number, the rest go on from there.
 export function startItems({ cwd, sessions, recent, stamp, left = [] }) {
   const items = [];
@@ -66,6 +68,12 @@ export function startItems({ cwd, sessions, recent, stamp, left = [] }) {
     items.push({ section: THIS, label: 'New session', detail: 'a second one for this folder', go: { folder: cwd, fresh: true } });
   } else items.push({ section: THIS, label: `Open ${base(cwd)}`, detail: tidy(cwd), note: lost(cwd), go: { folder: cwd } });
 
+  const OTHER = 'SOMETHING ELSE';
+  items.push({ section: OTHER, label: 'Open another...', detail: 'any folder or file on this computer', ask: 'open' });
+  items.push({ section: OTHER, label: 'New file...', detail: 'an empty one, wherever you say', ask: 'file' });
+  items.push({ section: OTHER, label: 'New folder...', detail: 'to start a project in', ask: 'folder' });
+  items.push({ section: OTHER, label: 'Practise the keys', detail: 'a short game, in files of its own', go: { learn: true } });
+
   for (const s of sessions.filter((x) => x !== here)) items.push({ section: 'RUNNING SESSIONS', num: s.id, label: s.name, detail: tidy(s.cwd), note: about(s), go: { session: s.name }, end: s });
   let num = Math.max(0, ...sessions.map((s) => s.id));
   for (const { path: f, at } of folders) {
@@ -89,6 +97,68 @@ export function typedPath(q, cwd, home = os.homedir()) {
   }
 }
 
+const expand = (s, cwd, home) => path.resolve(cwd, s.replace(/^~(?=[\\/]|$)/, () => home));
+const ASKS = {
+  open: { title: 'OPEN', empty: 'nothing here starts with that', hint: 'Enter open   Tab look inside   Left one up   Esc back' },
+  file: { title: 'NEW FILE', empty: 'type a name for the file', hint: 'Enter create   Tab look inside   Left one up   Esc back' },
+  folder: { title: 'NEW FOLDER', empty: 'type a name for the folder', hint: 'Enter create   Tab look inside   Left one up   Esc back' },
+};
+
+// What a path being typed can mean: what is in its folder so far, and for a
+// new file or folder the one to create. `into` is the text that looks inside.
+export function pathItems(ask, q, cwd, home = os.homedir()) {
+  const at = Math.max(q.lastIndexOf('/'), path.sep === '\\' ? q.lastIndexOf('\\') : -1) + 1;
+  const [head, rest] = [q.slice(0, at), q.slice(at)];
+  const dir = expand(head, cwd, home);
+  const section = `IN ${tidy(dir, home)}`;
+  let found = [];
+  try {
+    found = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    /* no such folder (yet), or not ours to read */
+  }
+  const low = rest.toLowerCase();
+  const isDir = (e) => {
+    try {
+      return e.isDirectory() || (e.isSymbolicLink() && fs.statSync(path.join(dir, e.name)).isDirectory());
+    } catch {
+      return false; // a link to nowhere
+    }
+  };
+  const rank = (e) => (e.name === rest ? 0 : e.dir ? 1 : 2);
+  const list = found
+    .filter((e) => e.name.toLowerCase().startsWith(low) && (rest.startsWith('.') || !e.name.startsWith('.')))
+    .map((e) => ({ name: e.name, dir: isDir(e) }))
+    .filter((e) => ask === 'open' || e.dir)
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const items = list.map((e) => {
+    const p = path.join(dir, e.name);
+    const into = e.dir ? `${head}${e.name}/` : null;
+    return { section, label: e.name + (e.dir ? '/' : ''), detail: '', into, go: ask !== 'open' ? null : e.dir ? { folder: p } : { folder: homeFor(p, cwd, home), file: p } };
+  });
+  const p = path.join(dir, rest);
+  if (ask === 'open') {
+    if (!rest && fs.existsSync(dir)) items.unshift({ section: 'OPEN', label: base(dir), detail: tidy(dir, home), note: 'this folder', go: { folder: dir } });
+  } else if (rest.trim() && !/^\.\.?$/.test(rest)) {
+    const there = fs.existsSync(p);
+    items.unshift({ section: ASKS[ask].title, label: rest, detail: tidy(dir, home), note: there ? 'already there' : 'create it', create: there ? null : { path: p, dir: ask === 'folder' }, go: ask === 'folder' ? { folder: p } : { folder: homeFor(p, cwd, home), file: p }, there });
+  }
+  return items;
+}
+
+// The folder to open a file in: this one when the file is inside it (but not
+// all of the home folder), else the file's own.
+function homeFor(p, cwd, home) {
+  const rel = path.relative(cwd, p);
+  return rel.startsWith('..') || path.isAbsolute(rel) || samePath(cwd, home) ? path.dirname(p) : cwd;
+}
+
+// Make a new file or folder, with the folders above it. Never overwrites.
+export function create({ path: p, dir }) {
+  fs.mkdirSync(dir ? p : path.dirname(p), { recursive: true });
+  if (!dir) fs.writeFileSync(p, '', { flag: 'wx' });
+}
+
 export class StartScreen {
   constructor(items, { cwd, onForget = () => {} }) {
     this.all = items;
@@ -100,6 +170,7 @@ export class StartScreen {
     this.logo = null; // lines of a theme's own drawing
     this.update = null; // a newer version, if there is one
     this.ending = null; // the session Del asks about
+    this.ask = null; // the path being typed is for: open, file or folder
     this.filter();
   }
 
@@ -109,6 +180,11 @@ export class StartScreen {
   }
 
   filter() {
+    if (this.ask) {
+      this.items = pathItems(this.ask, this.q, this.cwd);
+      this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
+      return;
+    }
     const q = this.q.trim().toLowerCase();
     const typed = q ? typedPath(this.q, this.cwd) : null;
     // The order stays, so the sections do too.
@@ -123,8 +199,34 @@ export class StartScreen {
     this.filter();
   }
 
-  // Returns { go } to open something, { end } to end a session,
-  // { quit: true }, or null.
+  // Type a path, from this folder on; null goes back to the list.
+  askFor(ask) {
+    this.ask = ask;
+    this.type(ask ? `${tidy(this.cwd).replace(/\/$/, '')}/` : '');
+  }
+
+  // A key while a path is typed; the ones for plain typing are left to onKey.
+  onPathKey(k) {
+    const it = this.items[this.sel];
+    const up = () => /^[a-z]:[\\/]?$/i.test(this.q) || this.type(this.q.replace(/[^\\/]*[\\/]?$/, '') || (this.q.startsWith('/') ? '/' : ''));
+    if (k.name === 'escape') this.askFor(null);
+    else if (k.name === 'tab' || k.name === 'right') {
+      if (it?.into) this.type(it.into);
+    } else if (k.name === 'left' || (k.name === 'backspace' && k.alt)) {
+      // From "~" and from nothing the way up needs the whole path.
+      if (/^~?[\\/]?$/.test(this.q) && !this.q.startsWith('/')) this.q = `${expand(this.q, this.cwd, os.homedir()).replace(/\\/g, '/')}/`;
+      up();
+    } else if (k.name === 'enter') {
+      if (it?.create) return { create: it.create, go: it.go };
+      if (it?.there) this.note = `${it.label} is already there: choose another name`;
+      else if (it?.go) return { go: it.go };
+      else if (it?.into) this.type(it.into);
+    } else return false;
+    return null;
+  }
+
+  // Returns { go } to open something, with { create } to make it first,
+  // { end } to end a session, { quit: true }, or null.
   onKey(k) {
     if (k.response || k.name === 'mouse') return null;
     this.note = '';
@@ -133,13 +235,21 @@ export class StartScreen {
       this.ending = null;
       return k.name === 'y' && !k.ctrl && !k.alt ? { end } : null;
     }
+    if (this.ask) {
+      const r = this.onPathKey(k);
+      if (r !== false) return r;
+    }
     const n = Math.max(1, this.items.length);
     const byNum = !this.q && /^[1-9]$/.test(k.ch || '') && this.items.find((it) => it.num === Number(k.ch));
     if (byNum) return { go: byNum.go };
     if (k.name === 'paste') this.type(this.q + k.text.split(/\r?\n/)[0]);
     else if (k.name === 'escape' && this.q) this.type('');
     else if (k.name === 'escape' || (k.ctrl && (k.name === 'c' || k.name === 'q')) || (k.alt && k.name === 'q')) return { quit: true };
-    else if (k.name === 'enter') return this.items[this.sel] ? { go: this.items[this.sel].go } : null;
+    else if (k.name === 'enter') {
+      const it = this.items[this.sel];
+      if (it?.ask) this.askFor(it.ask);
+      else if (it) return { go: it.go };
+    }
     else if (k.name === 'up') this.sel = (this.sel - 1 + n) % n;
     else if (k.name === 'down' || k.name === 'tab') this.sel = (this.sel + 1) % n;
     else if (k.name === 'home' || k.name === 'pageup') this.sel = 0;
@@ -148,6 +258,7 @@ export class StartScreen {
     else if (k.ctrl && k.name === 'u') this.type('');
     else if (k.name === 'delete') {
       const it = this.items[this.sel];
+      if (this.ask) return null;
       if (it?.end) this.ending = it.end;
       else if (!it?.forget) this.note = 'nothing to end or take off the list here';
       else {
@@ -171,7 +282,7 @@ export class StartScreen {
       }
       rows.push({ it, i });
     });
-    if (!rows.length) rows.push({ head: 'nothing matches; a path opens that folder or file' });
+    if (!rows.length) rows.push({ head: this.ask ? ASKS[this.ask].empty : 'nothing matches; a path opens that folder or file' });
     const w = Math.min(84, W - 2);
     const listH = Math.max(1, Math.min(rows.length, H - 7));
     const x = Math.floor((W - w) / 2);
@@ -189,9 +300,13 @@ export class StartScreen {
     scr.text(x + 2, y, title, T.titleFocus);
     const news = this.update && [`[ ${this.update} is out: run acd update ]`, '[ acd update ]'].find((s) => s.length + title.length + 6 <= w);
     if (news) scr.text(x + w - 2 - news.length, y, news, T.chord);
-    const prompt = `> ${this.q}`;
-    scr.text(x + 2, y + 1, truncate(prompt, w - 4), T.text);
-    if (!this.q) scr.text(x + 5, y + 1, truncate('type to filter, or a path to open', w - 8), T.dim);
+    // The end of a long path is the part being typed.
+    let shown = this.q;
+    const label = this.ask ? `${ASKS[this.ask].title} > ` : '> ';
+    while (strWidth(label + shown) > w - 4) shown = [...shown].slice(1).join('');
+    const prompt = label + shown;
+    scr.text(x + 2, y + 1, prompt, T.text);
+    if (!this.q && !this.ask) scr.text(x + 5, y + 1, truncate('type to filter, or a path to open', w - 8), T.dim);
 
     const at = rows.findIndex((r) => r?.i === this.sel);
     const top = Math.max(0, Math.min(at - listH + 2, rows.length - listH));
@@ -218,7 +333,7 @@ export class StartScreen {
     }
     const cur = this.items[this.sel];
     const del = cur?.end ? 'Del end session   ' : cur?.forget ? 'Del take off the list   ' : '';
-    let hint = this.note || `${nums ? '1-9 or ' : ''}Enter open   ${del}Esc quit`;
+    let hint = this.note || this.ask && ASKS[this.ask].hint || `${nums ? '1-9 or ' : ''}Enter open   ${del}Esc quit`;
     if (this.ending) {
       const s = this.ending;
       const lost = s.dirty ? `, ${count(s.dirty, 'file')} UNSAVED` : '';
@@ -281,6 +396,14 @@ export async function runStart({ cwd, load, end, stamp, note = '', input = proce
             draw();
           });
         return;
+      }
+      if (r.create) {
+        try {
+          create(r.create);
+        } catch (e) {
+          view.note = `could not create it: ${e.code || e.message}`;
+          return draw();
+        }
       }
       done = true;
       parser.destroy();

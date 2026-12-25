@@ -132,6 +132,7 @@ export const DEFAULT_BINDINGS = {
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];
 
 const NAMES = { esc: 'escape', return: 'enter', del: 'delete', pgup: 'pageup', pgdn: 'pagedown', ins: 'insert', slash: '/' };
+const MODS = { option: 'alt', opt: 'alt' }; // as a Mac calls it
 
 // "Ctrl+Shift+K" -> "ctrl+shift+k" (modifiers in a fixed order), or null.
 // Two keys in a row stay two: "Ctrl+K Ctrl+C" -> "ctrl+k ctrl+c".
@@ -150,7 +151,7 @@ function normalizeOne(spec) {
     name = '+';
   }
   name = NAMES[name] || name;
-  const mods = new Set(parts);
+  const mods = new Set(parts.map((m) => MODS[m] || m));
   for (const m of mods) if (!['ctrl', 'alt', 'shift'].includes(m)) return null;
   if (!name) return null;
   return ['ctrl', 'alt', 'shift'].filter((m) => mods.has(m)).concat(name).join('+');

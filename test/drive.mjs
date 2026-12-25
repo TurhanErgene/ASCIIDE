@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'learn'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -448,6 +448,43 @@ const scenarios = {
     expect('quitting works', () => exited && exited.exitCode === 0);
   },
 
+  async learn() {
+    // The practice game, from the start screen and back to it.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-learn-'));
+    const mine = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('asciide-practice-'));
+    const before = mine();
+    launch(['--no-server'], dir);
+    await sleep(2000);
+    await type('practise', 300);
+    await send(keys.enter, 4000);
+    snap('the game starts');
+    expect('the game asks how to play', (t) => t.includes('PRACTISE THE KEYS') && t.includes('from memory'));
+    const folder = mine().filter((f) => !before.includes(f));
+    expect('it has a folder of its own', () => folder.length === 1);
+    await send('1', 500);
+    snap('the first task');
+    expect('a task names its key', (t) => /TASK 1 OF \d+/.test(t) && /Press (Alt|Option)\+E/.test(t));
+    await send(keys.altE, 400);
+    expect('doing it is noticed', (t) => t.includes('Yes!'));
+    await send(keys.enter, 400);
+    expect('the next task', (t) => t.includes('TASK 2 OF'));
+    await send(keys.altE, 1600);
+    expect('goes on by itself', (t) => t.includes('TASK 3 OF'));
+    await send('\x0e', 300);
+    expect('Ctrl+N skips', (t) => t.includes('Skipped'));
+    await send(keys.enter, 300);
+    await send(keys.altQ, 2500);
+    snap('back at the start screen');
+    expect('leaving goes back to the start screen', (t) => t.includes('THIS FOLDER') && t.includes('Practise the keys'));
+    expect('the folder is gone', () => !mine().includes(folder[0]));
+    await type('practise', 300);
+    await send(keys.enter, 4000);
+    expect('it can be played again', (t) => t.includes('PRACTISE THE KEYS'));
+    await send(keys.esc, 2500);
+    await send(keys.esc, 1500);
+    expect('Esc leaves the start screen', () => exited && exited.exitCode === 0);
+  },
+
   async start() {
     // `acd` on its own: a list to pick from.
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-start-'));
@@ -501,6 +538,17 @@ const scenarios = {
     await send(keys.esc, 2000);
     snap('after Esc');
     expect('Esc leaves', () => exited && exited.exitCode === 0);
+    launch([], path.join(dir, 'first'));
+    await sleep(2000);
+    await type('new fi', 300);
+    await send(keys.enter, 300);
+    await type('made.txt', 300);
+    snap('a new file');
+    expect('asks for the path of a new file', (t) => /NEW FILE > .*made\.txt/.test(t) && t.includes('create it'));
+    await send(keys.enter, 5000);
+    expect('the new file is created and open', (t) => /\[1:made\.txt/.test(t) && fs.existsSync(path.join(dir, 'first', 'made.txt')));
+    await send(keys.altQ, 300);
+    await send('y', 2000);
   },
 
   async split() {
@@ -833,7 +881,7 @@ process.stdin.on('data', (d) => {
     await send('\x1bm', 300);
     snap('a new key');
     await send(keys.enter, 300);
-    await until('the list shows the new key', (t) => /Delete line\(s\) +Alt\+M/.test(t));
+    await until('the list shows the new key', (t) => /Delete line\(s\) +(?:Alt|Option)\+M/.test(t));
     await send('\x1b', 300);
     await send('\x1bm', 300);
     await until('and it works', (t) => !t.includes('const n121 ') && t.includes('121 | const n122'));

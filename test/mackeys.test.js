@@ -7,7 +7,8 @@ process.env.ASCIIDE_CONFIG = path.join(os.tmpdir(), `asciide-test-${process.pid}
 process.env.ASCIIDE_NO_LSP = '1';
 const { App } = await import('../src/app.js');
 const { parseOne, encodeForPty } = await import('../src/input.js');
-const { macTerminal, onMac, optionSigns, readLayout } = await import('../src/mackeys.js');
+const { macColumns, macNames, macTerminal, onMac, optionSigns, readLayout } = await import('../src/mackeys.js');
+const { normalizeKey } = await import('../src/keybindings.js');
 const { TermSession, shellEnv } = await import('../src/terminal.js');
 
 const SWEDISH = { id: 'com.apple.keylayout.Swedish-Pro', keys: [['e', 'E', 'é', 'É'], ['f', 'F', 'ƒ', '∫'], ['t', 'T', '†', '‡'], ['a', 'A', '', '◊'], ['8', '(', '[', '{'], ['2', '"', '@', '”'], ['å', 'Å', '˙', '˚'], ['s', 'S', 'ß', '∑']] };
@@ -157,4 +158,47 @@ test('Windows programs get classic keys: its console drops the exact ones', () =
   app.exactKeys = () => false;
   press(app, '\x1b[99;5u');
   assert.deepEqual(sent, ['\x03']);
+});
+
+test('keys are called what a Mac calls them, and only there', () => {
+  assert.equal(macNames('Alt+T  Shift+Alt+F  Ctrl+G  Alt+\u0001T'), 'Option+T  Shift+Option+F  Ctrl+G  Option+\u0001T');
+  assert.equal(macNames('Alt+PgDn, Ctrl+PgUp/Dn, PgUp / PgDn, PageUp'), 'fn+Option+Down, fn+Ctrl+Up/Down, fn+Up/Down, fn+Up');
+  assert.equal(macNames('Shift+PgUp / Shift+PgDn scrollback'), 'fn+Shift+Up/Down scrollback');
+  assert.equal(macColumns('  Alt+E          explorer   x'), '  Option+E       explorer   x');
+  const { app } = makeApp(true);
+  const keysOf = (what) => app.commands().find((c) => c.label.startsWith(what)).keys;
+  assert.equal(keysOf('View: Explorer'), 'Option+E');
+  assert.equal(keysOf('Edit: Move 20 lines down'), 'fn+Option+Down');
+  app.openHelp();
+  const help = app.curDoc().lines.join('\n');
+  assert.match(help, /fn\+Option\+Up\/Down 20 lines/);
+  assert.doesNotMatch(help, /Alt\+|PgUp|PgDn/);
+  app.mac = false;
+  assert.equal(keysOf('View: Explorer'), 'Alt+E');
+  assert.equal(keysOf('Edit: Move 20 lines up'), 'Alt+PgUp');
+});
+
+test('"Option+M" in the settings is Alt+M', () => assert.equal(normalizeKey('Option+Shift+M'), 'alt+shift+m'));
+
+test('the status bar of the editor names Ctrl+G, and drops others when narrow', () => {
+  const { app } = makeApp(true);
+  app.openFile(path.resolve('package.json'));
+  app.focus = 'editor';
+  const bar = (w) => (app.scr.resize(w, 30), app.scr.clear(), app.drawStatus(w, 30), app.scr.ch.slice(29 * w).join(''));
+  assert.match(bar(150), /Ctrl\+G line .*Option\+1-9 window .*Ctrl\+B side F1 cmds/);
+  for (const w of [120, 100]) assert.match(bar(w), /Ctrl\+G line .*F1 cmds/, `${w} wide`);
+  assert.doesNotMatch(bar(100), /side/);
+});
+
+test('F1 finds the ways to move by lines', () => {
+  const { app } = makeApp(false);
+  app.openFile(path.resolve('src/app.js'));
+  const run = (what) => app.commands().find((c) => c.label.startsWith(what)).run();
+  run('Edit: Move 20 lines down');
+  assert.equal(app.curDoc().cy, 20);
+  assert.equal(app.focus, 'editor');
+  run('Edit: Move 20 lines up');
+  assert.equal(app.curDoc().cy, 0);
+  run('Edit: Go to line');
+  assert.equal(app.textIn.label, 'go to line');
 });

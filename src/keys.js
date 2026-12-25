@@ -64,10 +64,10 @@ export function writeKeys(text, changes, own = {}) {
 }
 
 export function open(app, current = null) {
-  const letters = Object.entries(LETTERS).map(([what, label]) => ({ id: what, label, keys: `Alt+${app.key(what)}`, run: () => letter(app, what) }));
+  const letters = Object.entries(LETTERS).map(([what, label]) => ({ id: what, label, keys: app.names(`Alt+${app.key(what)}`), run: () => letter(app, what) }));
   const items = Object.entries(COMMANDS).map(([cmd, c]) => {
     const keys = keysOf(app.bindings, cmd).map(keyLabel).join(', ');
-    return { id: cmd, label: c.label, keys: keys || '-', match: `${c.label} ${keys} ${cmd}`, run: () => capture(app, cmd) };
+    return { id: cmd, label: c.label, keys: app.names(keys) || '-', match: `${c.label} ${keys} ${app.names(keys)} ${cmd}`, run: () => capture(app, cmd) };
   });
   const all = [...items, ...letters.map((l) => ({ ...l, match: `${l.label} ${l.keys}` })), { id: 'reset', label: 'Put all keys back to how they were at first', keys: '', run: () => reset(app) }];
   app.palette = new Palette(all, { title: 'CHANGE A KEY', note: ' keys, Enter changes one', wide: true, current: all.find((i) => i.id === current) });

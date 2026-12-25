@@ -82,3 +82,18 @@ export function asArrow(k) {
   const name = { '\x1bb': 'left', '\x1bf': 'right' }[k.raw];
   return name ? { name, ctrl: false, alt: true, shift: false, raw: k.raw } : null;
 }
+
+// Key names as a Mac has them: "Alt+T" -> "Option+T", and "Ctrl+PgUp" ->
+// "fn+Ctrl+Up", as a MacBook has no page keys. Pairs such as "PgUp/PgDn" and
+// "Shift+PgUp / Shift+PgDn" become "fn+Up/Down" and "fn+Shift+Up/Down".
+const PAGES = /((?:(?:Ctrl|Alt|Option|Shift)\+)*)P(?:g|age)(Up|Down|Dn)(?:(\s*\/\s*)(?:(?:Ctrl|Alt|Option|Shift)\+)*(?:P(?:g|age))?(Up|Down|Dn)\b)?/g;
+const page = (s) => (s === 'Up' ? s : 'Down');
+export const macNames = (text) =>
+  text.replace(PAGES, (_, mods, a, sep, b) => `fn+${mods}${page(a)}${b ? `/${page(b)}` : ''}`).replace(/\bAlt\+/g, 'Option+');
+
+// The same for a text in columns: the gaps after longer names shrink.
+export const macColumns = (text) =>
+  text.replace(/(\S+(?: \S+)*)( {2,})?/g, (_, words, gap) => {
+    const now = macNames(words);
+    return gap ? now + ' '.repeat(Math.max(2, gap.length - now.length + words.length)) : now;
+  });
