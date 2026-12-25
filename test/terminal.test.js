@@ -73,7 +73,9 @@ test('Claude Code tells its state in the title', () => {
 test('it says once when Claude Code stops, not at the start or between two steps', async () => {
   let told = 0;
   const t = new TermSession({ cols: 40, rows: 10, cwd: process.cwd(), onUpdate() {}, onExit() {}, onWaiting: () => told++ });
-  const title = (s) => new Promise((r) => t.term.write(`\x1b]0;${s}\x07`, r));
+  const write = t.term.write.bind(t.term);
+  t.term.write = () => {}; // the shell sets a title of its own on some systems
+  const title = (s) => new Promise((r) => write(`\x1b]0;${s}\x07`, r));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
     await title('\u2733 Claude Code');
