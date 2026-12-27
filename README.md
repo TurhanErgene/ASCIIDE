@@ -31,8 +31,7 @@ any server you can SSH into, with VS Code-like keys.
 - **Ten colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
-Tested on Windows and Linux. On macOS every test passes, on screen too, but
-nobody has used it there day to day yet; see [On a Mac](#on-a-mac).
+Tested on Windows, Linux and macOS; for a Mac, see [On a Mac](#on-a-mac).
 
 ![Asciide: file tree with git marks, a Python file with completions, and a shell](docs/editor.png)
 
