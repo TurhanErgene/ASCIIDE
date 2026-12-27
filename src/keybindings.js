@@ -9,6 +9,7 @@
 //   editor    a file window has the focus
 //   notEditor anything but a file window
 //   run       anywhere but a shell; the terminal F5 runs things in is fine
+//   paused    the same, while a program waits at a breakpoint
 //
 // A binding can also be two keys pressed one after the other, with a space
 // between them: "ctrl+k ctrl+c". Where such a pair applies, its first key
@@ -38,6 +39,11 @@ export const COMMANDS = {
   'run.start': { label: 'Run or build the project, or the open file', when: 'run' },
   'run.stop': { label: 'Stop what F5 started', when: 'run' },
   'run.choose': { label: 'Choose what F5 runs', when: 'run' },
+  'debug.breakpoint': { label: 'Set or remove a breakpoint', when: 'editor' },
+  'debug.next': { label: 'Paused: go to the next line', when: 'paused' },
+  'debug.into': { label: 'Paused: go into the call', when: 'paused' },
+  'debug.out': { label: 'Paused: go on until this function is done', when: 'paused' },
+  'debug.values': { label: 'Paused: list the values here', when: 'noShell' },
   'window.close': { label: 'Close the editor window', when: 'editor' },
   'editor.moveLineUp': { label: 'Move line(s) up', when: 'editor' },
   'editor.moveLineDown': { label: 'Move line(s) down', when: 'editor' },
@@ -143,6 +149,13 @@ export const DEFAULT_BINDINGS = {
   f5: ['run.start'],
   'shift+f5': ['run.stop'],
   'ctrl+f5': ['run.choose'],
+  f9: ['debug.breakpoint'],
+  f10: ['debug.next'],
+  f11: ['debug.into'],
+  'shift+f10': ['debug.into'], // where F11 makes the window fill the screen
+  'shift+f11': ['debug.out'],
+  'ctrl+k v': ['debug.values'],
+  'ctrl+k ctrl+v': ['debug.values'],
   f12: ['editor.definition'],
   'shift+f12': ['editor.back'],
   'alt+shift+f12': ['editor.references'],

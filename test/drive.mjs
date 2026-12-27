@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'learn'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'learn', 'debug'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -887,6 +887,41 @@ const scenarios = {
     await until('F5 runs it again in the same terminal', (t) => /app\.js\]/.test(t) && !t.includes('3:') && !t.includes('app.js !'));
     await send('\x1b[15;2~', 3000);
     await until('Shift+F5 stops it', (t) => t.includes('stopped after'));
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
+  // A snippet, folding, and a program that stops at a breakpoint.
+  async debug() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide debug '));
+    fs.writeFileSync(path.join(dir, 'app.js'), 'function twice(n) {\n  const m = n * 2;\n  return m;\n}\n\nconsole.log(twice(21));\n');
+    launch(['--no-server', dir], dir);
+    await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
+    await send('\x1bo', 400);
+    await type('app.js', 200);
+    await send(keys.enter, 500);
+    await send('\x0b', 200);
+    await send('l', 400);
+    snap('folded');
+    await until('one row for the function', (t) => /1 \+ function twice\(n\) \{ {2}\.\.\. 2 lines/.test(t) && !t.includes('const m'));
+    await send('\x0b', 200);
+    await send('l', 400);
+    await send('\x1b[B', 100);
+    await send('\x1b[20~', 300);
+    await until('F9 marks the line', (t) => /\* ?2 \| {3}const m/.test(t));
+    await send('\x1b[15~', 500);
+    await until('it stops there and shows the value', (t) => /> ?2 \| {3}const m = n \* 2;.*n = 21/.test(t) && /paused {2}F5 go on/.test(t));
+    snap('paused');
+    await send('\x1b[21~', 500);
+    await until('F10 goes to the next line', (t) => /> ?3 \| {3}return m; {2}.*m = 42/.test(t));
+    await send('\x0b', 200);
+    await send('v', 600);
+    snap('values');
+    await until('the values', (t) => t.includes('n = 21') && t.includes('called from'));
+    await send(keys.esc, 400);
+    await send('\x1b[15~', 1500);
+    await until('F5 lets it finish', (t) => t.includes('finished after') && /^\W*42\b/m.test(t));
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

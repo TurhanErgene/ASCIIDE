@@ -107,7 +107,7 @@ export class TermSession {
   // With `run` ({ name, cmd, dir }) it holds that command instead of a shell,
   // and stays when it ends; with `tool` ({ id, name, cmd }) a program to work in.
   constructor({ cols, rows, cwd, onUpdate, onExit, run = null, tool = null, exactKeys = () => false, onWaiting = () => {} }) {
-    const sh = run || tool ? shellCommand((run || tool).cmd) : defaultShell();
+    const sh = run || tool ? shellCommand(run?.exec || (run || tool).cmd) : defaultShell();
     this.run = run;
     this.tool = tool;
     this.onUpdate = onUpdate;
@@ -122,7 +122,7 @@ export class TermSession {
       cols,
       rows,
       cwd: run?.dir || cwd,
-      env: shellEnv(),
+      env: { ...shellEnv(), ...run?.env },
     });
     this.kittyKeys(exactKeys);
     this.proc.onData((d) => this.term.write(d, onUpdate));

@@ -19,6 +19,7 @@ any server you can SSH into, with VS Code-like keys.
   (`Ctrl+K` `.`), such as the import a Python name is missing
 - **Parameter hints** while you type a call
 - **Folding** (`Ctrl+K` `L`) and **snippets**: `for` and `Tab` write the loop
+- **Debugger** for Python and Node: `F9` sets a breakpoint, `F5` runs to it
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
 - **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
@@ -116,6 +117,7 @@ on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up
 | `Alt+F` | search in every file; `F4` goes to the next result, `Tab` replaces |
 | `Alt+G` | git |
 | `F5` / `Shift+F5` | run or build / stop |
+| `F9` | set a breakpoint; `F5` then stops there |
 | `Alt+P` or `F1` | command palette |
 | `Alt+D` / `Alt+Q` | detach / quit |
 | `Ctrl+K` then the letter | the same as `Alt` with it, outside a shell (`O` is `Ctrl+O`) |
@@ -310,6 +312,26 @@ goes to the shell.
 
 Your own command for a kind of file goes in the settings:
 `"run": { "py": "python3 -X dev {file}" }`.
+
+### Breakpoints
+
+`F9` sets a breakpoint, shown as `*` beside the line. While there is one, `F5` runs
+your Python or Node program until it gets there, also through `npm start` and the
+like. Then `>` marks the line, with the values of its names behind it. Nothing needs
+to be installed.
+
+| Key | Does |
+| --- | --- |
+| `F5` | go on, to the next breakpoint or the end |
+| `F10` | go to the next line |
+| `F11` or `Shift+F10` | go into the call |
+| `Shift+F11` | go on until this function is done |
+| `Ctrl+K` then `V` | list all values; `Enter` looks inside one, and you can work out others or go to the caller |
+| `Shift+F5` | stop the program |
+
+It also stops where an error nobody catches happens, except directly in the outermost
+code of an ES module. It does not work in other threads, in TypeScript that is
+translated first (`tsx`), or for Python started by another program.
 
 ## Replace
 

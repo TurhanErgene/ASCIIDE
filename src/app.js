@@ -23,6 +23,7 @@ import { GitMarks, GitView, git, gitAsync } from './git.js';
 import * as conflicts from './conflicts.js';
 import * as gitops from './gitops.js';
 import * as runner from './runner.js';
+import * as debug from './debug.js';
 import * as refs from './refs.js';
 import * as symbols from './symbols.js';
 import * as problems from './problems.js';
@@ -134,6 +135,8 @@ Editing (VS Code keys)
   "acd learn" in a terminal outside Asciide is a short game to practise the keys.
   Ctrl+K L           fold the block at the cursor, or open it (a click on the "|"
                      beside a line does the same)   Ctrl+K 0 all   Ctrl+K 9 none
+  F9                 set a breakpoint: F5 then stops there (Python, Node)
+                     F10 next line  F11 into  Shift+F11 out  Ctrl+K V values
   for, if, def ... and Tab   the whole block; Tab goes to the next place to
                      fill in, Esc ends that. F1 > "Insert a snippet" lists them
   F1 > "Help: List all key bindings" shows every key. To change one:
@@ -404,7 +407,9 @@ export class App {
     this.hover = null; // { doc, cy, cx, lines } shown under the cursor
     this.problems = new Map(); // what language servers report, see problems.js
     this.sig = null; // the parameter hint on screen, see params.js
-    this.jumps = []; // where F12 jumped from: { file, cy, cx }
+    this.jumps = [];
+    this.breaks = new Map(); // breakpoints per file (debug.js)
+    this.dbg = null; // the program being debugged // where F12 jumped from: { file, cy, cx }
     this.lsps = new Map(); // language id -> LspClient, or null when none runs
     this.lspTimer = null;
     this.sideView = 'explorer'; // what the sidebar shows: 'explorer' | 'git'
@@ -644,6 +649,7 @@ export class App {
     this.exiting = true;
     this.keeper?.close({ discard });
     clearInterval(this.watchTimer);
+    debug.end(this);
     for (const t of this.terms) t?.kill();
     for (const c of this.lsps.values()) c?.proc.kill();
     this.restore();
@@ -834,6 +840,7 @@ export class App {
     if (when === 'notEditor') return !inEditor;
     if (when === 'noShell') return !this.inShell();
     if (when === 'run') return !this.inShell() || !!this.curTerm().run;
+    if (when === 'paused') return !!debug.paused(this) && (!this.inShell() || !!this.curTerm().run);
     return true;
   }
 
@@ -875,6 +882,11 @@ export class App {
       case 'editor.fix': return void fixes.show(this, d);
       case 'editor.parameters': return params.show(this, d, { asked: true });
       case 'run.start': return runner.start(this);
+      case 'debug.breakpoint': return debug.toggle(this, d);
+      case 'debug.next':
+      case 'debug.into':
+      case 'debug.out': return debug.go(this, name.slice(6));
+      case 'debug.values': return debug.values(this);
       case 'run.stop': return runner.stop(this);
       case 'run.choose': return runner.pick(this);
       case 'window.close': return this.closeWindow();
@@ -2749,6 +2761,9 @@ export class App {
       { label: 'Edit: Show what the call at the cursor takes', keys: 'Ctrl+K Space', run: () => (this.curDoc() ? (this.focusEditor(), params.show(this, this.curDoc(), { asked: true })) : this.flash('no file open')) },
       { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
       { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
+      { label: 'Debug: Set or remove a breakpoint', keys: 'F9', run: () => this.inEditor('debug.breakpoint') },
+      { label: 'Debug: Remove every breakpoint', keys: '', run: () => debug.clear(this) },
+      ...(debug.paused(this) ? [['Go to the next line', 'F10', 'next'], ['Go into the call', 'F11', 'into'], ['Go on until this function is done', 'Shift+F11', 'out'], ['List the values here', 'Ctrl+K V', 'values']].map(([l, keys, c]) => ({ label: `Debug: ${l}`, keys, run: () => debug.paused(this) && this.runCommand(`debug.${c}`) })) : []),
       { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },
       { label: 'Claude Code: Ask about the selected lines, or the file', keys: 'Ctrl+K A', run: () => claude.ask(this, this.curDoc()) },
       { label: 'Claude Code: Open', keys: '', run: () => claude.open(this) },
@@ -2947,7 +2962,10 @@ export class App {
     const Wk = this.key('window');
     tabs(this.scr, r, items.length ? items : [{ label: 'WELCOME', active: true }], f, split ? `${Wk} s o` : `${Wk} 1-9`);
     const d = this.wins[idx];
-    if (d) return d.render(this.scr, inner(r), f);
+    if (d) {
+      debug.attach(this, d);
+      return d.render(this.scr, inner(r), f);
+    }
     const ir = inner(r);
     if (split && items.length) {
       const lines = ['this half is empty', '', `${Wk} then 1-9   show a window here`, `${this.key('explorer')} or ${this.key('open')}       open a file into it`];
@@ -3173,6 +3191,7 @@ export class App {
     const P = 'Alt+';
     const k = (w) => K(this.key(w));
     const note = this.note && this.note.until > Date.now() ? this.note : null;
+    if (!note && debug.paused(this) && (this.focus === 'editor' || this.focus === 'terminal' && this.curTerm()?.run)) return void this.drawHint(x, y, W - x, debug.status(this, K));
     const text = note ? note.text : this.context();
     const need = strWidth(text) + 2;
     // A message, an error under the cursor or who changed the line needs the room more than key hints.

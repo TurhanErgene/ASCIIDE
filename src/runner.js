@@ -1,6 +1,7 @@
 import path from 'node:path';
+import * as debug from './debug.js';
 import { Palette } from './palette.js';
-import { choose, chosen, findPlaces, findTasks, withFile } from './run.js';
+import { choose, chosen, findPlaces, findTasks, quote, withFile } from './run.js';
 
 // F5 in the app: picks what to run, runs it in a terminal of its own, and
 // steps through the places its output names.
@@ -14,6 +15,7 @@ const openFile = (app) => {
 };
 
 export function start(app) {
+  if (debug.paused(app)) return debug.go(app, 'go');
   const c = chosen(app.cwd);
   const file = openFile(app);
   if (c?.own) return file || !c.cmd.includes('{file}') ? launch(app, own(app, c.cmd)) : again(app) || pick(app);
@@ -112,7 +114,7 @@ function go(app, task) {
   app.places = [];
   app.placeAt = -1;
   app.lastRun = task;
-  app.newTerminal(i >= 0 ? i : undefined, { ...task, at: Date.now() });
+  app.newTerminal(i >= 0 ? i : undefined, { ...task, ...debug.prepare(app, task, quote), at: Date.now() });
   if (saved.length && runTerm(app)) app.flash(`saved ${saved.join(', ')}`);
 }
 
@@ -121,6 +123,7 @@ export function stop(app, then = null) {
   if (!t || t.exited) return app.flash('nothing is running (F5 runs)');
   t.run.stopped = true;
   if (then) t.run.then = then;
+  debug.end(app);
   t.send('\x03');
   setTimeout(() => t.end(), GRACE).unref?.();
 }
@@ -131,6 +134,7 @@ const seconds = (ms) => (ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.fl
 export function finished(app, t, code) {
   const { name, at, stopped, then } = t.run;
   t.run.code = stopped ? null : code;
+  const unmet = debug.end(app);
   if (then) return then();
   const what = stopped ? 'stopped' : code ? `failed with code ${code}` : 'finished';
   const says = `${what} after ${seconds(Date.now() - at)}`;
@@ -140,7 +144,7 @@ export function finished(app, t, code) {
       const p = app.places[0];
       if (p) app.stepIn = 'run';
       const goTo = p ? `   F4 goes to ${path.basename(p.file)}:${p.line}` : '';
-      app.flash(`${!stopped && code ? '! ' : ''}${name} ${says}${goTo}`, 6000);
+      app.flash(`${!stopped && code ? '! ' : ''}${name} ${says}${goTo}${unmet && !stopped ? `   (${unmet})` : ''}`, 6000);
     }
     app.requestRender();
   });

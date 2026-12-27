@@ -76,6 +76,7 @@ export class Doc {
     this.multi = false; // an edit at every cursor is under way
     this.folds = new Set(); // lines whose block is hidden (folds.js)
     this.breaks = new Set(); // lines with a breakpoint (debug.js)
+    this.pausedAt = null; // the line a program waits at (debug.js)
     this.seen = null; // the text these two were last right for
     this.vis = null; // with folds: the lines that show
     this.top = 0;
@@ -1041,6 +1042,8 @@ export class Doc {
       const gst = ln === this.cy ? T.gutterCur : T.gutter;
       if (bw) this.drawBlame(scr, r.x, y, ln);
       scr.text(r.x + bw, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
+      if (ln === this.pausedAt) scr.text(r.x + bw, y, '>', T.key);
+      else if (this.breaks.has(ln)) scr.text(r.x + bw, y, '*', T.error);
       if (dg) scr.text(r.x + bw + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
       else {
         const [mark, st] = { upper: ['< ', T.diffAdd], lower: ['> ', T.dir], base: [': ', T.dim], mark: ['# ', T.error] }[part] || (this.vis && this.folds.has(ln) ? ['+ ', T.gutterCur] : ['| ', gst]);
