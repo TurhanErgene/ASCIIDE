@@ -169,10 +169,26 @@ Restart or reattach after switching to another layout.
 Where `Option` with a letter only starts an accent (`Option+E` on a US
 keyboard), nothing reaches Asciide. Press `Ctrl+K` and then the letter instead,
 so `Ctrl+K` `E` for `Alt+E`. In a shell, where `Ctrl+K` belongs to the shell,
-`Ctrl+T` starts the terminal keys and `F1` lists all commands. `Cmd` cannot be
-used, as terminals keep it for themselves.
+`Ctrl+T` starts the terminal keys and `F1` lists all commands. Terminals keep
+most keys with `Cmd` for themselves.
+
+`Cmd+Left` / `Right` go to the start and end of the line where the terminal passes
+them on and tells keys apart, as Ghostty does. In others they can arrive as
+`Ctrl+A` and `Ctrl+E`, which select everything and open the explorer. `acd keys`
+shows what arrives.
 
 In a shell `Option+Left` / `Right` go by word; elsewhere they move the focus.
+To go by word in the editor too, and to have `Ctrl+A` / `Ctrl+E` for the line, put
+this in the settings. Select all and the explorer then need other keys:
+
+```json
+"keybindings": {
+  "alt+left": ["editor.wordLeft", "focus.left"],
+  "alt+right": ["editor.wordRight", "focus.right"],
+  "ctrl+a": "editor.lineStart",
+  "ctrl+e": "editor.lineEnd"
+}
+```
 
 To use `Option` as `Alt` for everything, tell your terminal once. `Option`
 then no longer types signs, which matters if your keyboard needs it for `@`, `[` or `{`:

@@ -1,6 +1,7 @@
 // Option, the wheel and exact keys on the way to a program such as Claude Code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 process.env.ASCIIDE_CONFIG = path.join(os.tmpdir(), `asciide-test-${process.pid}-none.json`);
@@ -8,7 +9,7 @@ process.env.ASCIIDE_NO_LSP = '1';
 const { App } = await import('../src/app.js');
 const { parseOne, encodeForPty } = await import('../src/input.js');
 const { macColumns, macNames, macTerminal, onMac, optionSigns, readLayout } = await import('../src/mackeys.js');
-const { normalizeKey } = await import('../src/keybindings.js');
+const { buildBindings, normalizeKey } = await import('../src/keybindings.js');
 const { TermSession, shellEnv } = await import('../src/terminal.js');
 
 const SWEDISH = { id: 'com.apple.keylayout.Swedish-Pro', keys: [['e', 'E', 'é', 'É'], ['f', 'F', 'ƒ', '∫'], ['t', 'T', '†', '‡'], ['a', 'A', '', '◊'], ['8', '(', '[', '{'], ['2', '"', '@', '”'], ['å', 'Å', '˙', '˚'], ['s', 'S', 'ß', '∑']] };
@@ -224,4 +225,70 @@ test('Apple\'s Terminal: only keys that get through are shown, and they work', (
   assert.deepEqual(d.lines.slice(0, 2), [two, one]);
   press(app, '\x0b', '\x1b[A');
   assert.deepEqual(d.lines.slice(0, 2), [one, two]);
+});
+
+function editing(t, { mac = true, kbd = 'legacy', keys = {} } = {}) {
+  const { app } = makeApp(mac);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-line-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'one two three\nsecond\n');
+  app.openPath(path.join(dir, 'a.txt'));
+  app.bindings = buildBindings(keys).map;
+  app.kbd = kbd;
+  const d = app.curDoc();
+  const from = (cx, ...seqs) => {
+    [d.cy, d.cx, d.anchor] = [0, cx, null];
+    app.focus = 'editor';
+    press(app, ...seqs);
+    return d.cx;
+  };
+  return { app, d, from };
+}
+
+test('Cmd+Left / Right: start and end of the line, with Shift selecting', (t) => {
+  const { app, d, from } = editing(t);
+  assert.equal(from(5, '\x1b[1;9D'), 0);
+  assert.equal(from(5, '\x1b[1;9C'), 13);
+  assert.equal(d.selRange(), null);
+  assert.equal(from(5, '\x1b[1;10C'), 13);
+  assert.deepEqual(d.selRange(), { a: { cy: 0, cx: 5 }, b: { cy: 0, cx: 13 } });
+  assert.equal(app.focus, 'editor');
+});
+
+test('Cmd+Left as Ctrl+A: only where a real Ctrl+A comes in another form', (t) => {
+  const exact = editing(t, { kbd: 'kitty' });
+  assert.equal(exact.from(5, '\x01'), 0);
+  assert.equal(exact.d.selRange(), null, 'nothing is selected');
+  assert.equal(exact.from(5, '\x05'), 13);
+  assert.equal(exact.app.focus, 'editor');
+  exact.from(5, '\x1b[97;5u');
+  assert.equal(exact.d.selRange().b.cy, 2, 'the real Ctrl+A still selects all');
+  exact.from(5, '\x1b[101;5u');
+  assert.equal(exact.app.focus, 'explorer', 'the real Ctrl+E is still the explorer');
+  for (const o of [{}, { mac: false, kbd: 'kitty' }]) {
+    const w = editing(t, o);
+    w.from(5, '\x01');
+    assert.equal(w.d.selRange()?.b.cy, 2, `as before: ${JSON.stringify(o)}`);
+  }
+});
+
+test('Cmd+Left in a shell is the Ctrl+A it knows', () => {
+  const { app, sent } = makeApp();
+  press(app, '\x1b[1;9D', '\x1b[1;9C');
+  assert.deepEqual(sent, ['\x01', '\x05']);
+});
+
+test('the README\'s keys for moving by word and line', (t) => {
+  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const keys = JSON.parse(`{${/```json\r?\n("keybindings": \{\s+"alt\+left"[^`]+)```/.exec(readme)[1]}}`).keybindings;
+  const { app, from } = editing(t, { keys });
+  app.escArrows = true;
+  assert.equal(from(8, '\x1bb'), 4);
+  assert.ok(from(4, '\x1bf') > 4);
+  assert.equal(from(8, '\x01'), 0);
+  assert.equal(from(8, '\x05'), 13);
+  assert.equal(app.focus, 'editor');
+  app.focus = 'explorer';
+  press(app, '\x1b[1;3C');
+  assert.notEqual(app.focus, 'explorer', 'outside the editor the arrows still move the focus');
 });

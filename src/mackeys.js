@@ -83,6 +83,18 @@ export function asArrow(k) {
   return name ? { name, ctrl: false, alt: true, shift: false, raw: k.raw } : null;
 }
 
+// Cmd+Left / Right: the start / end of the line. Some terminals say Cmd (8 in the
+// modifiers), others send what a shell knows, Ctrl+A / Ctrl+E. That can only be
+// told from these keys themselves where the terminal reports keys exactly
+// (`exact`): a pressed Ctrl+A comes as CSI 97 ; 5 u there.
+export function asLineKey(k, exact) {
+  const [, mod, dir] = /^\x1b\[1;(\d+)(?::\d+)?([CD])$/.exec(k.raw) || [];
+  const m = mod - 1;
+  const left = dir ? dir === 'D' : k.raw === '\x01';
+  if (dir ? !(m & 8) || m & 6 : !exact || !/^[\x01\x05]$/.test(k.raw)) return null;
+  return { name: left ? 'home' : 'end', ctrl: false, alt: false, shift: !!(m & 1), raw: left ? '\x01' : '\x05' };
+}
+
 // Key names as a MacBook has them, which has no page keys: "Ctrl+PgUp" ->
 // "fn+Ctrl+Up". Alt stays Alt: many a Mac has that on its option key too. Pairs such as "PgUp/PgDn" and
 // "Shift+PgUp / Shift+PgDn" become "fn+Up/Down" and "fn+Shift+Up/Down".

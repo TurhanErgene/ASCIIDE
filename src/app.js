@@ -10,7 +10,7 @@ import { env } from './env.js';
 import { Explorer } from './explorer.js';
 import { Doc, editorPrefs, visCol } from './editor.js';
 import { COACH_MIN_H, COACH_ROWS } from './learn.js';
-import { asAlt, arrowsAreEsc, asArrow, lostKey, macColumns, macNames, macTerminal, optionSigns, readLayout } from './mackeys.js';
+import { asAlt, arrowsAreEsc, asArrow, asLineKey, lostKey, macColumns, macNames, macTerminal, optionSigns, readLayout } from './mackeys.js';
 import { winMouseInput } from './winconsole.js';
 import { TermSession, termPrefs } from './terminal.js';
 import { configPath, ensureConfigFile, loadConfig, normalize, parseJsonc, saveEdit, setValue } from './config.js';
@@ -714,6 +714,8 @@ export class App {
   // What a key of a Mac's keyboard means: a sign typed with Option is Alt with
   // the letter where that does something, and ESC b / f are Option with an arrow.
   macKey(k) {
+    const line = asLineKey(k, this.kbd === 'kitty');
+    if (line) return line;
     if (this.textIn || this.searchOpen || this.palette) return k;
     const arrow = this.escArrows && asArrow(k);
     // With Option set to be Alt, ESC f can be Alt+F too; a shell gets the word key.
@@ -853,6 +855,14 @@ export class App {
       case 'editor.removeComment': return ed((x) => x.comment('remove'));
       case 'editor.selectNextMatch': return ed((x) => x.selectNextMatch());
       case 'editor.selectAllMatches': return ed((x) => x.selectAllMatches());
+      case 'editor.wordLeft':
+      case 'editor.wordRight':
+      case 'editor.lineStart':
+      case 'editor.lineEnd': {
+        this.comp = null;
+        const [to, ctrl] = { wordLeft: ['left', true], wordRight: ['right', true], lineStart: ['home', false], lineEnd: ['end', false] }[name.slice(7)];
+        return ed((x) => x.handleKey({ name: to, ctrl, alt: false, shift: false, raw: '' }, this.editorPageH()));
+      }
       case 'editor.selectUp': return ed((x) => x.selectRows(-5));
       case 'editor.selectDown': return ed((x) => x.selectRows(5));
       case 'editor.jumpUp':
