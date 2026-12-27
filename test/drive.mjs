@@ -301,8 +301,7 @@ const scenarios = {
     await send('y', 2000);
     expect('quitting ends the client cleanly', () => exited && exited.exitCode === 0);
     launch(['attach', SESSION]);
-    await sleep(1500);
-    expect('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
+    await until('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
   },
 
   async restart() {
@@ -861,7 +860,7 @@ const scenarios = {
     expect('the server has it', () => g(path.join(dir, 'server.git'), 'log', '-1', '--format=%s', 'topic') === 'second');
     await send(keys.altQ, 300);
     await send('y', 1000);
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   },
 
   // F5: a program that reads a line and then fails, and the jump to its error.
