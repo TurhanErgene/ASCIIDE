@@ -253,12 +253,14 @@ export async function runLearn() {
   return new Promise((resolve) => {
     const app = new App({ cwd: dir });
     app.coach = new Coach(app);
-    app.onExit = (code) => {
+    app.onExit = async (code) => {
       clearInterval(timer);
       try {
-        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        // Not rmSync: Windows holds the folder until our shell has ended, and
+        // that needs this process to go on meanwhile.
+        await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
       } catch {
-        /* a shell of ours still has it open (Windows); the system clears it */
+        /* something still has it open; the system clears it */
       }
       resolve(code);
     };
