@@ -25,6 +25,9 @@ import * as gitops from './gitops.js';
 import * as runner from './runner.js';
 import * as refs from './refs.js';
 import * as symbols from './symbols.js';
+import * as problems from './problems.js';
+import * as fixes from './fixes.js';
+import * as params from './params.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
 import { Keeper, bringBack } from './recover.js';
@@ -34,8 +37,8 @@ import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
 import { COMMANDS, DEFAULT_BINDINGS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
-import { DEFAULT_SERVERS, HOW_TO, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId } from './lsp.js';
-import { listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
+import { DEFAULT_SERVERS, HOW_TO, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId, uriOf } from './lsp.js';
+import { fileKey, listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
 import { formatterFor, mapCursor, runFormatter } from './format.js';
@@ -158,6 +161,19 @@ Functions and classes
   Enter goes there, Shift+F12 comes back. Tab lists those of the whole project.
   A name in a class is found as Class.name too. In the open file the list comes
   from the language server when there is one, otherwise from the text.
+
+Errors (they come from a language server)
+  Ctrl+K X       list all errors and warnings; type to filter, Enter goes there.
+                 Most servers only report the files you have opened
+  F8 / Shift+F8  go to the next / previous one, through all files
+  Ctrl+K .       quick fix: what the server offers for the error at the cursor.
+                 For a name Python does not know, also the import it needs, from
+                 this project or Python's own library
+
+Parameters
+  "(" and "," in a call show what it takes, with the current part marked. Esc
+  closes it, Ctrl+K Space asks for it. Without a language server it is found
+  when a file that is open defines the function.
 
 Definitions
   F12 goes to where the word under the cursor is defined, Shift+F12 back.
@@ -380,6 +396,8 @@ export class App {
     this.copy = null; // CopyMode of the focused terminal
     this.comp = null; // open completion list in the editor
     this.hover = null; // { doc, cy, cx, lines } shown under the cursor
+    this.problems = new Map(); // what language servers report, see problems.js
+    this.sig = null; // the parameter hint on screen, see params.js
     this.jumps = []; // where F12 jumped from: { file, cy, cx }
     this.lsps = new Map(); // language id -> LspClient, or null when none runs
     this.lspTimer = null;
@@ -816,6 +834,11 @@ export class App {
       case 'focus.down': return this.moveFocus('down');
       case 'file.quickOpen': return this.quickOpen();
       case 'go.symbol': return symbols.inFile(this);
+      case 'errors.list': return problems.list(this);
+      case 'errors.next': return problems.step(this, 1);
+      case 'errors.previous': return problems.step(this, -1);
+      case 'editor.fix': return void fixes.show(this, d);
+      case 'editor.parameters': return params.show(this, d, { asked: true });
       case 'run.start': return runner.start(this);
       case 'run.stop': return runner.stop(this);
       case 'run.choose': return runner.pick(this);
@@ -1034,7 +1057,8 @@ export class App {
       this.hover = null;
       if (k.name === 'escape' && !k.ctrl && !k.alt && !k.shift) return;
     }
-    if (this.comp && this.compKey(k, d)) return;
+    if (this.comp && this.compKey(k, d)) return this.sig && params.after(this, d);
+    if (this.sig && k.name === 'escape' && !k.ctrl && !k.alt && !k.shift) return params.close(this);
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
     this.lspTouch(d, k.ctrl && k.name === 's');
@@ -1045,6 +1069,7 @@ export class App {
     const typed = k.ch && !k.ctrl && !k.alt;
     if (typed || (this.comp && k.name === 'backspace' && !k.ctrl && !k.alt)) this.complete(d, false, typed ? k.ch : '');
     else this.comp = null;
+    params.after(this, d, typed ? k.ch : '');
   }
 
   // Alt+Arrow: focus the area in that direction (split halves included).
@@ -1259,10 +1284,11 @@ export class App {
           cmd: exe,
           args,
           root: this.cwd,
-          onDiagnostics: (p) => this.onDiagnostics(p),
+          onDiagnostics: (p) => this.onDiagnostics(p, c),
           onExit: () => {
             if (this.lsps.get(id) !== c) return;
             this.lsps.set(id, null);
+            problems.forget(this, c);
             if (!this.exiting) this.flash(`! ${cmd} stopped - completions from open files only`);
           },
         });
@@ -1347,11 +1373,10 @@ export class App {
     this.lspTimer.unref?.();
   }
 
-  onDiagnostics({ uri, diagnostics }) {
+  onDiagnostics({ uri, diagnostics }, by) {
     const file = fileOf(uri);
     if (!file) return;
-    const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-    for (const d of this.wins) if (d?.file && norm(d.file) === norm(file)) d.setDiagnostics(diagnostics || []);
+    problems.report(this, file, diagnostics || [], by);
     this.requestRender();
   }
 
@@ -1368,7 +1393,7 @@ export class App {
         .filter(({ it, insert }) => !p || (it.filterText ?? insert).toLowerCase().startsWith(p))
         .sort((a, b) => (a.it.sortText ?? a.it.label).localeCompare(b.it.sortText ?? b.it.label))
         .slice(0, 200)
-        .map(({ it, insert }) => ({ label: it.label, insert: insert.replace(/\$\{?\d+(:[^}]*)?\}?/g, ''), kind: kindName(it.kind) }));
+        .map(({ it, insert }) => ({ label: it.label, insert: insert.replace(/\$\{?\d+(:[^}]*)?\}?/g, ''), kind: kindName(it.kind), from: it.additionalTextEdits?.length ? it.labelDetails?.description || it.detail : '', edits: it.additionalTextEdits }));
       c.setItems([...mine, ...local]);
       if (!c.items.length) this.comp = null;
       this.requestRender();
@@ -1510,6 +1535,7 @@ export class App {
       if (!it) return false; // empty list: the key does its usual job
       d.anchor = { cy: d.cy, cx: c.start };
       d.insertText(it.insert ?? it.label);
+      if (it.edits?.length) this.flash(fixes.alongside(this, d, it.edits) ? `imported from ${it.from}` : `! not imported from ${it.from}: that would go below this line`);
       return true;
     }
     return false;
@@ -1792,7 +1818,10 @@ export class App {
     }
     this.placeDoc(doc);
     if (this.session && this.wins.includes(doc) && p !== configPath()) addFile(p, this.cwd);
-    if (this.wins.includes(doc)) this.lspFor(doc); // start the language server early, for errors
+    if (!this.wins.includes(doc)) return;
+    const known = this.problems.get(fileKey(p));
+    if (known) doc.setDiagnostics(known.list);
+    this.lspFor(doc); // start the language server early, for errors
   }
 
   // How to write a global key on screen. Alt+ gets through everywhere, while
@@ -1828,6 +1857,8 @@ export class App {
     const close = () => {
       const sp = this.panes.editor;
       this.wins[this.winIdx] = null;
+      // for the server the file on disk counts again, not a text just discarded
+      if (d.file && !this.wins.some((w) => sameFile(w?.file, d.file))) this.lsps.get(d.lang?.id)?.close(uriOf(d.file));
       const i = this.wins.findIndex((w, j) => w && j !== sp?.other);
       if (i >= 0) this.winIdx = i;
       else if (sp) {
@@ -2630,6 +2661,11 @@ export class App {
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
       { label: 'Edit: Undo the last rename or replace in files', keys: '', run: () => refs.undo(this) },
+      { label: 'Errors: List all errors and warnings', keys: 'Ctrl+K X', run: () => problems.list(this) },
+      { label: 'Errors: Next', keys: 'F8', run: () => problems.step(this, 1) },
+      { label: 'Errors: Previous', keys: 'Shift+F8', run: () => problems.step(this, -1) },
+      { label: 'Errors: Quick fix', keys: 'Ctrl+K .', run: () => (this.curDoc() ? (this.focusEditor(), void fixes.show(this, this.curDoc())) : this.flash('no file open')) },
+      { label: 'Edit: Show what the call at the cursor takes', keys: 'Ctrl+K Space', run: () => (this.curDoc() ? (this.focusEditor(), params.show(this, this.curDoc(), { asked: true })) : this.flash('no file open')) },
       { label: 'Run: Run or build (project or open file)', keys: 'F5', run: () => runner.start(this) },
       { label: 'Run: Stop', keys: 'Shift+F5', run: () => runner.stop(this) },
       { label: 'Run: Choose what F5 runs', keys: 'Ctrl+F5', run: () => runner.pick(this) },
@@ -2769,6 +2805,8 @@ export class App {
     if (L.side) this.drawExplorer(L.side);
     if (L.editor) cursor = this.drawEditor(L.editor) ?? cursor;
     if (L.panel) cursor = this.drawPanel(L.panel) ?? cursor;
+    const pane = { x: 0, y: 1, w: W, h: H - 2 };
+    if (this.sig && cursor && this.focus === 'editor' && !this.hover) params.render(this, cursor, pane, !!this.comp?.items.length && cursor.y + 1 + Math.min(8, this.comp.items.length) > H - 1);
     if (this.comp && cursor && this.focus === 'editor') this.comp.render(scr, cursor, { x: 0, y: 1, w: W, h: H - 2 });
     else if (this.hover && cursor && this.focus === 'editor') this.drawHover(cursor, { x: 0, y: 1, w: W, h: H - 2 });
     const statusCursor = this.drawStatus(W, H);

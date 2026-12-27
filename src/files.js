@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // The same file, however its path is written (Windows ignores case).
-const plain = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
-export const sameFile = (a, b) => !!a && !!b && (a === b || plain(a) === plain(b));
+export const fileKey = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+export const sameFile = (a, b) => !!a && !!b && (a === b || fileKey(a) === fileKey(b));
 
 // Folders never worth listing in quick-open.
 const BASE_SKIP = ['.git', '.hg', '.svn', 'node_modules', '__pycache__', '.venv', 'venv', '.next', '.cache', '.idea', '.tox', '.mypy_cache', '.DS_Store'];
@@ -18,8 +18,8 @@ export function setSkipped(names = []) {
 let cache = null;
 
 // All files under root, breadth-first, stopping at a count or time budget.
-export function listFiles(root, { limit = 20000, budgetMs = 400 } = {}) {
-  if (cache && cache.root === root && Date.now() - cache.at < 5000) return cache.result;
+export function listFiles(root, { limit = 50000, budgetMs = 1500 } = {}) {
+  if (cache && cache.root === root && Date.now() - cache.at < 5000 && (!cache.result.partial || cache.limit >= limit)) return cache.result;
   const files = [];
   const t0 = Date.now();
   const queue = [root];
@@ -45,7 +45,7 @@ export function listFiles(root, { limit = 20000, budgetMs = 400 } = {}) {
     }
   }
   const result = { files, partial };
-  cache = { root, at: Date.now(), result };
+  cache = { root, at: Date.now(), limit, result };
   return result;
 }
 

@@ -15,6 +15,9 @@ any server you can SSH into, with VS Code-like keys.
   `F4` jumps to the errors
 - **Go to a function or class** by name with `Alt+J`, in the open file or, with
   `Tab`, in the whole project
+- **Errors:** a list of all of them (`Ctrl+K` `X`), `F8` to the next, and quick fixes
+  (`Ctrl+K` `.`), such as the import a Python name is missing
+- **Parameter hints** while you type a call
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
 - **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
@@ -322,6 +325,23 @@ first and changes nothing until you press `Enter` on the top line. Files with
 unsaved text stay unsaved. *Undo the last rename or replace in files* in the `F1` menu takes it back
 in all files at once. Without a language server it changes only the open file.
 
+
+## Errors, fixes and hints
+
+Errors come from the language server. `Ctrl+K` then `X` lists all errors and
+warnings; type to filter, `Enter` goes there. `F8` and `Shift+F8` go to the next and
+previous one, through all files. Most servers only report files you have opened.
+
+`Ctrl+K` then `.` offers what the server can do about the error at the cursor. For a
+Python name that is not defined it also offers the import, from your project or
+Python's own library. In open windows `Ctrl+Z` takes a fix back.
+
+While you type a call, a line above it shows what the function takes, with the
+current part marked. `Esc` closes it, `Ctrl+K` then `Space` asks for it. Without a
+language server this works for functions defined in an open file.
+
+In a project with tens of thousands of files, a language server can take half a
+minute before it says anything.
 
 ## Claude Code
 

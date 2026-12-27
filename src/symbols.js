@@ -1,18 +1,16 @@
-import fs from 'node:fs';
 import { fileOf } from './lsp.js';
 import { detectLang } from './highlight.js';
 import { listFiles, sameFile } from './files.js';
-import { Palette } from './palette.js';
+import { load, scan } from './scan.js';
+import { Palette, placed } from './palette.js';
 
 // Jump to a function, class or the like by its name, in the open file or in
 // the whole project. In the open file a language server's own list replaces
 // the one from the rules below as soon as it answers. The project always goes
 // by the rules: a server knows one language, and some only the open files.
 
-const MAX_FILE = 2 * 1024 * 1024;
 const MAX_LINE = 400; // longer ones are generated code, and slow to match
-const MAX_SYMBOLS = 100000;
-const SLICE_MS = 12;
+const MAX_SYMBOLS = 300000;
 const SHOW_MS = 200;
 
 const NAME = '[\\p{L}_$][\\p{L}\\p{N}_$]*';
@@ -172,7 +170,7 @@ export function fromServer(list) {
 }
 
 const boost = (it, q) => {
-  const n = it.name.toLowerCase();
+  const n = (it.lowName ??= it.name.toLowerCase());
   return n === q ? 80 : n.startsWith(q) ? 50 : n.includes(q) ? 25 : 0;
 };
 const row = (s, where, run) => ({ label: `${s.kind.padEnd(6)} ${s.name}`, name: s.name, match: s.inside ? `${s.inside}.${s.name}` : s.name, keys: where, s, run });
@@ -207,29 +205,39 @@ export function inFile(app, q = '') {
 const known = new Map(); // file -> { at, size, list }, to read only what changed
 
 // The names in one file, as its window has it or from disk.
-function namesOf(app, file, lang) {
+async function namesOf(app, file, lang) {
   const w = app.wins.find((x) => x?.dirty && sameFile(x.file, file));
   if (w) return symbolsIn(w.lines, lang);
-  try {
-    const st = fs.statSync(file);
-    const k = known.get(file);
-    if (k && k.at === st.mtimeMs && k.size === st.size) return k.list;
-    let list = [];
-    if (st.size <= MAX_FILE) {
-      const buf = fs.readFileSync(file);
-      if (!buf.subarray(0, 8000).includes(0)) list = symbolsIn(buf.toString('utf8').split(/\r?\n/), lang);
-    }
-    known.set(file, { at: st.mtimeMs, size: st.size, list });
-    return list;
-  } catch {
-    return [];
-  }
+  const k = known.get(file);
+  const r = await load(file, (st) => k && k.at === st.mtimeMs && k.size === st.size);
+  if (r.known) return k.list;
+  const list = r.text === null ? [] : symbolsIn(r.text.split(/\r?\n/), lang);
+  if (r.stat) known.set(file, { at: r.stat.mtimeMs, size: r.stat.size, list });
+  return list;
+}
+
+// Files that define this name at their top level: { found: [{ file, kind }],
+// all }, where `all` says whether there was time to look at every file.
+export async function findNamed(app, name, langId, budgetMs = 15000) {
+  const found = [];
+  const end = Date.now() + budgetMs;
+  const files = listFiles(app.cwd).files.filter((f) => detectLang(f)?.id === langId);
+  const all = await scan(files, {
+    alive: () => Date.now() < end && !app.exiting,
+    get: (file) => namesOf(app, file, detectLang(file)),
+    each: (file, list) => {
+      const s = list.find((x) => x.name === name && !x.inside && x.col === { fn: 4, class: 6, const: 0 }[x.kind]);
+      if (s) found.push({ file, kind: s.kind });
+    },
+  });
+  return { found, all };
 }
 
 // In every file, read in slices so that typing goes on meanwhile.
 export function inProject(app, q = '') {
-  const { files: all, partial } = listFiles(app.cwd, { limit: 50000, budgetMs: 1500 });
-  const files = all.map((f) => [f, detectLang(f)]).filter(([, lang]) => hasRules(lang) && !lang.md);
+  const { files: all, partial } = listFiles(app.cwd);
+  const langs = new Map(all.map((f) => [f, detectLang(f)]));
+  const files = all.filter((f) => hasRules(langs.get(f)) && !langs.get(f).md);
   const back = app.curDoc() ? (t) => inFile(app, t) : null;
   const p = new Palette([], {
     title: 'GO TO IN THE PROJECT', wide: true, boost, q,
@@ -237,29 +245,27 @@ export function inProject(app, q = '') {
   });
   app.palette = p;
   const items = [];
-  const room = Math.max(12, Math.floor(Math.min(130, app.scr.cols - 4) / 2));
   let i = 0;
   let shown = 0;
-  const step = () => {
-    if (app.palette !== p || app.exiting) return;
+  let cost = 0;
+  const show = (more) => {
     const t0 = Date.now();
-    while (i < files.length && items.length < MAX_SYMBOLS && Date.now() - t0 < SLICE_MS) {
-      const [file, lang] = files[i++];
-      const rel = app.rel(file);
-      for (const s of namesOf(app, file, lang)) {
-        const at = `${rel}:${s.line + 1}`;
-        items.push(row(s, at.length > room ? `~${at.slice(1 - room)}` : at, () => jump(app, s, { file })));
-      }
-    }
-    const more = i < files.length && items.length < MAX_SYMBOLS;
-    if (!more || Date.now() - shown > SHOW_MS) {
-      p.note = more ? ` names (${i}/${files.length} files)` : `${partial || i < files.length ? '+' : ''} names`;
-      if (!more) p.empty = 'no match';
-      p.setItems(items);
-      app.requestRender();
-      shown = Date.now();
-    }
-    if (more) setImmediate(() => app.safe(step));
+    p.note = more ? ` names (${i}/${files.length} files)` : `${partial || i < files.length ? '+' : ''} names`;
+    if (!more) p.empty = 'no match';
+    p.setItems(items);
+    app.requestRender();
+    shown = Date.now();
+    cost = shown - t0;
   };
-  step();
+  const open = () => app.palette === p && !app.exiting;
+  scan(files, {
+    alive: () => open() && items.length < MAX_SYMBOLS,
+    get: (file) => namesOf(app, file, langs.get(file)),
+    each: (file, list) => {
+      i++;
+      const rel = list.length && app.rel(file);
+      for (const s of list) items.push(row(s, placed(app, `${rel}:${s.line + 1}`), () => jump(app, s, { file })));
+      if (Date.now() - shown > SHOW_MS + cost * 5) show(true);
+    },
+  }).then(() => open() && app.safe(() => show(false)));
 }

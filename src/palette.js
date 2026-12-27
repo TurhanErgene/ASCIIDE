@@ -24,6 +24,12 @@ export function fuzzyScore(text, q) {
   return score - text.length * 0.02;
 }
 
+// "path:line" for the right side of a wide list; a long path loses its start.
+export function placed(app, at) {
+  const room = Math.max(12, Math.floor(Math.min(130, app.scr.cols - 4) / 2));
+  return at.length > room ? `~${at.slice(1 - room)}` : at;
+}
+
 export class Palette {
   // items: [{ label, keys?, run, match? }]; match is the text to search (defaults to label)
   // onPick(item) is called as the marked item changes and onCancel() on Esc,
@@ -53,13 +59,16 @@ export class Palette {
       this.items = this.all.slice();
     } else {
       const scored = [];
-      for (const it of this.all) {
-        const s = fuzzyScore((it.match ?? it.label).toLowerCase(), q);
+      // In a very long list, a longer text only looks at what is left of it.
+      const from = this.all.length > 5000 && this.was?.all === this.all && this.was.q && q.startsWith(this.was.q) ? this.items : this.all;
+      for (const it of from) {
+        const s = fuzzyScore((it.low ??= (it.match ?? it.label).toLowerCase()), q);
         if (s >= 0) scored.push([s + (this.boost ? this.boost(it, q) : 0), it]);
       }
       scored.sort((a, b) => b[0] - a[0]);
       this.items = scored.map((x) => x[1]);
     }
+    this.was = { all: this.all, q };
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
   }
 
@@ -67,6 +76,7 @@ export class Palette {
   setItems(items, same = (a, b) => a === b) {
     const at = this.items[this.sel];
     this.all = items;
+    this.was = null; // it may be the same list, grown
     this.filter();
     const i = at && (this.moved || !this.q) ? this.items.findIndex((x) => same(x, at)) : -1;
     if (i >= 0) this.sel = i;

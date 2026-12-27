@@ -1,7 +1,7 @@
 // A small Language Server Protocol client: the same completion and error
 // engines VS Code uses (pyright or pylsp for Python, and others), spoken to
 // over stdin/stdout. Only what Asciide uses: completions, diagnostics, definitions,
-// references, renames and the names in a file.
+// references, renames, quick fixes, parameter hints and the names in a file.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -146,6 +146,8 @@ export class LspClient {
     this.pending = new Map();
     this.docs = new Map(); // uri -> { version, text }
     this.ready = false;
+    this.caps = null; // what it can do, once it has said so
+    this.onApply = null; // takes the changes a command of ours asks for
     this.queue = [];
     this.dead = false;
     const win = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
@@ -161,17 +163,23 @@ export class LspClient {
       capabilities: {
         textDocument: {
           synchronization: { didSave: true },
-          completion: { completionItem: { snippetSupport: false, documentationFormat: ['plaintext'] } },
+          completion: { completionItem: { snippetSupport: false, documentationFormat: ['plaintext'], labelDetailsSupport: true } },
           publishDiagnostics: {},
           definition: {},
           references: {},
           documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           rename: {},
+          codeAction: {
+            codeActionLiteralSupport: { codeActionKind: { valueSet: ['', 'quickfix', 'refactor', 'source', 'source.organizeImports'] } },
+            isPreferredSupport: true, disabledSupport: true, dataSupport: true, resolveSupport: { properties: ['edit'] },
+          },
+          signatureHelp: { signatureInformation: { documentationFormat: ['plaintext'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } },
           hover: { contentFormat: ['plaintext', 'markdown'] },
         },
-        workspace: { workspaceFolders: true, configuration: true, workspaceEdit: { documentChanges: true } },
+        workspace: { workspaceFolders: true, configuration: true, workspaceEdit: { documentChanges: true }, applyEdit: true, executeCommand: {} },
       },
-    }, true).then(() => {
+    }, true).then((r) => {
+      this.caps = r?.capabilities || {};
       this.ready = true;
       this.notify('initialized', {});
       for (const f of this.queue.splice(0)) f();
@@ -195,6 +203,10 @@ export class LspClient {
     } catch {
       this.die();
     }
+  }
+
+  can(what) {
+    return !this.caps || !!this.caps[what];
   }
 
   // Requests and notifications wait until the server is initialized.
@@ -237,6 +249,15 @@ export class LspClient {
       let result = null;
       if (m.method === 'workspace/configuration') result = (m.params?.items || []).map(() => null);
       else if (m.method === 'workspace/workspaceFolders') result = [{ uri: uriOf(this.root), name: path.basename(this.root) }];
+      else if (m.method === 'workspace/applyEdit') {
+        // only what the user has just asked for
+        result = { applied: false };
+        try {
+          if (this.onApply) result.applied = !!this.onApply(m.params?.edit);
+        } catch (e) {
+          result.failureReason = e.message;
+        }
+      }
       this.write({ id: m.id, result });
     }
   }
@@ -296,6 +317,16 @@ export class LspClient {
   // The functions, classes and so on in the document, as the server lists them.
   symbols(doc) {
     return this.request('textDocument/documentSymbol', { textDocument: { uri: uriOf(doc.file) } }, false, 20000);
+  }
+
+  // Fixes and other changes on offer for a range, and for these errors in it.
+  async actions(doc, range, diagnostics) {
+    return (await this.request('textDocument/codeAction', { textDocument: { uri: uriOf(doc.file) }, range, context: { diagnostics } })) || [];
+  }
+
+  // What the call around the cursor takes, as the server says it.
+  signature(doc, line, cx) {
+    return this.request('textDocument/signatureHelp', { textDocument: { uri: uriOf(doc.file) }, position: { line, character: cx } }, false, 4000);
   }
 
   // Where the symbol under the cursor is defined: { file, line, col } or null.

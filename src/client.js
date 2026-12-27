@@ -8,6 +8,7 @@ import { addFolder } from './recent.js';
 import { winMouseInput } from './winconsole.js';
 import { hasTruecolor } from './theme.js';
 import { macTerminal } from './mackeys.js';
+import { poolEnv } from './scan.js';
 import { LEAVE_SCREEN, connect, logPath, readMessages, restartPath, send, sessionInfo, sessionList } from './session.js';
 
 // The foreground half of a session: connects this terminal to a background
@@ -23,7 +24,7 @@ function startServer(name, cwd) {
     detached: true,
     windowsHide: true,
     stdio: ['ignore', log, log],
-    env: process.env,
+    env: poolEnv(),
   });
   child.unref();
   fs.closeSync(log);

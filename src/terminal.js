@@ -69,6 +69,10 @@ export function defaultShell() {
 const OUTER = /^(TERM_PROGRAM.*|TERM_SESSION_ID|LC_TERMINAL.*|ITERM_.*|KITTY_.*|WEZTERM_.*|GHOSTTY_.*|ALACRITTY_.*|KONSOLE_.*|VTE_VERSION|WT_SESSION|WT_PROFILE_ID)$/;
 export function shellEnv(e = process.env) {
   const out = Object.fromEntries(Object.entries(e).filter(([k]) => !OUTER.test(k)));
+  if (out.ASCIIDE_POOL) {
+    delete out.ASCIIDE_POOL; // Asciide's own, see scan.js
+    delete out.UV_THREADPOOL_SIZE;
+  }
   return { ...out, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Asciide', TERM_PROGRAM_VERSION: VERSION, ASCIIDE: '1' };
 }
 

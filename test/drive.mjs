@@ -778,6 +778,51 @@ const scenarios = {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   },
 
+  // Errors, quick fixes and parameter hints; the first two need pyright.
+  async assist() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-assist-'));
+    fs.writeFileSync(path.join(dir, 'main.py'), 'def area(width, height=2):\n    return width * height\n\np = Path("x")\nq = helper(1)\n\n');
+    fs.writeFileSync(path.join(dir, 'tools.py'), 'def helper(n):\n    return n\n');
+    launch(['--no-server', path.join(dir, 'main.py')], dir);
+    await until('started', (t) => /1:main\.py/.test(t));
+    await sleep(5000);
+    await send('\x0b', 200);
+    await send('x', 600);
+    const server = screen().join('\n').includes('ERRORS AND WARNINGS');
+    snap('Ctrl+K X');
+    if (server) {
+      expect('lists the errors', (t) => t.includes('"Path" is not defined') && t.includes('main.py:4') && t.includes('"helper" is not defined') && t.includes('2 errors, 0 warnings'));
+      await send(keys.esc, 400);
+      await send('\x1b[19~', 400); // F8
+      expect('F8 goes to the first one', (t) => t.includes('Ln 4') || t.includes('error 1 of 2'));
+      await send('\x0b', 200);
+      await send('.', 500);
+      await until('offers the import from the library', (t) => t.includes('QUICK FIX') && t.includes('from pathlib import Path'));
+      snap('quick fix');
+      await send(keys.enter, 800);
+      await until('adds it', (t) => /1 \| from pathlib import Path/.test(t));
+      await sleep(2500);
+      await send('\x1b[19~', 400);
+      await send('\x0b', 200);
+      await send('.', 500);
+      await until('offers the import from the project', (t) => t.includes('from tools import helper'));
+      await send(keys.enter, 3000);
+      await send('\x1b[19~', 400);
+      await until('no errors are left', (t) => t.includes('no errors or warnings'));
+    } else expect('says how to get a server', (t) => t.includes('npm install -g pyright'));
+    await send(keys.esc, 400);
+    await send('\x1b[1;5F', 300); // Ctrl+End
+    await type('area(', 200);
+    await until('shows what the call takes', (t) => /area\(width.*height/.test(t.split('\n').find((l) => l.includes('area(width') && !l.includes('def ')) || ''));
+    snap('parameters');
+    await type('1)', 600);
+    await until('and closes with the bracket', (t) => t.split('\n').filter((l) => l.includes('area(width')).length === 1);
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    await send('d', 500);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
   // The git view against a server in a folder: branch, commit, push, stash.
   async gitops() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitview-'));

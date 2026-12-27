@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileOf } from './lsp.js';
 import { listFiles, sameFile } from './files.js';
+import { MAX_FILE, load, scan } from './scan.js';
 import { Palette } from './palette.js';
 
 // Every use of a name, and renaming it. A language server knows which uses
 // mean the same thing; without one, the same word as text has to do.
 
-const MAX_FILE = 2 * 1024 * 1024;
 const MAX_TEXT_USES = 2000;
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const wordRe = (word) => new RegExp(`(?<![\\p{L}\\p{N}_$])${esc(word)}(?![\\p{L}\\p{N}_$])`, 'gu');
@@ -77,7 +77,7 @@ export function editsOf(we) {
 }
 
 // The server, knowing the text of every window and nothing of closed ones.
-function serverFor(app, d) {
+export function serverFor(app, d) {
   const s = app.lspFor(d);
   if (!s) return null;
   const open = app.wins.filter((w) => w?.file && !w.readOnly && w.lang?.id === d.lang.id);
@@ -102,17 +102,18 @@ function linesOf(app, file) {
 // The word as text, in every file. In slices, so keys still get through.
 async function byText(app, d, word) {
   const list = [];
-  const { files } = listFiles(app.cwd, { limit: 50000, budgetMs: 1500 });
+  const files = listFiles(app.cwd).files.slice();
   if (d.file && !files.some((f) => sameFile(f, d.file))) files.unshift(d.file);
-  let t0 = Date.now();
-  for (const file of files) {
-    if (list.length >= MAX_TEXT_USES) break;
-    for (const u of usesIn(linesOf(app, file) || [], word)) list.push({ file, ...u });
-    if (Date.now() - t0 > 12) {
-      await new Promise((r) => setImmediate(r));
-      t0 = Date.now();
-    }
-  }
+  await scan(files, {
+    alive: () => list.length < MAX_TEXT_USES && !app.exiting,
+    get: (file) => {
+      const w = docOf(app, file);
+      return w && !w.readOnly ? { lines: w.lines } : load(file);
+    },
+    each: (file, { lines, text }) => {
+      if (lines || text?.includes(word)) for (const u of usesIn(lines || text.split(/\r?\n/), word)) list.push({ file, ...u });
+    },
+  });
   return list;
 }
 
@@ -245,7 +246,8 @@ async function plan(app, d, word, to, at) {
 }
 
 // What a file has now and would have after; throws when it must not be touched.
-function prepare(app, { file, doc = docOf(app, file), edits }, word, to) {
+// With a word, the edits may do nothing but rename it.
+export function prepare(app, { file, doc = docOf(app, file), edits }, word, to) {
   const name = file ? app.rel(file) : doc.title;
   if (file) {
     const rel = path.relative(app.cwd, file);
@@ -253,7 +255,7 @@ function prepare(app, { file, doc = docOf(app, file), edits }, word, to) {
   }
   if (doc?.readOnly) throw new Error(`${name} cannot be edited here`);
   const before = doc ? doc.lines.join('\n') : read(file, name);
-  if (!onlyRenames(before, edits, word, to)) throw new Error(`${name} is not what the language server thinks it is; try again`);
+  if (word && !onlyRenames(before, edits, word, to)) throw new Error(`${name} is not what the language server thinks it is; try again`);
   return { file, doc, before, after: applyEdits(before, edits) };
 }
 
@@ -317,6 +319,7 @@ export function undo(app) {
   const { done, failed } = putAll(app, r.changes, 'after', 'before');
   app.renamed = failed.length ? { ...r, changes: r.changes.filter((c) => !done.includes(c)) } : null;
   if (failed.length) return app.flash(`! not undone in ${failed.join(', ')}`, 12000);
+  if (r.fix) return app.flash(`undone in ${count(done.length, 'file')}: ${r.fix}`);
   if (r.replace) return app.flash(`the replaced text is back in ${count(done.length, 'file')}`);
   app.flash(`${r.to} is ${r.word} again in ${count(done.length, 'file')}`);
 }

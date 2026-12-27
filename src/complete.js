@@ -51,6 +51,9 @@ export function rank(prefix, words) {
   return out.sort((a, b) => b.score - a.score || a.label.localeCompare(b.label));
 }
 
+// A name that brings an import along says from where.
+const shown = (it) => (it.from ? `${it.label}  ${it.from}` : it.label);
+
 export class Completion {
   constructor(doc, line, start, prefix) {
     this.doc = doc;
@@ -65,7 +68,7 @@ export class Completion {
   setItems(items) {
     const seen = new Set();
     this.items = items.filter((it) => {
-      const key = it.insert ?? it.label;
+      const key = `${it.insert ?? it.label} ${it.from || ''}`;
       return !seen.has(key) && seen.add(key);
     });
     this.sel = Math.min(this.sel, Math.max(0, this.items.length - 1));
@@ -87,7 +90,7 @@ export class Completion {
     const n = Math.min(SHOW, this.items.length);
     if (this.sel < this.top) this.top = this.sel;
     if (this.sel >= this.top + n) this.top = this.sel - n + 1;
-    const labelW = Math.min(40, Math.max(...this.items.map((it) => strWidth(it.label))));
+    const labelW = Math.min(40, Math.max(...this.items.map((it) => strWidth(shown(it)))));
     const w = Math.min(area.w, labelW + 8);
     const x = Math.max(area.x, Math.min(c.x - strWidth(this.prefix), area.x + area.w - w));
     const below = c.y + 1 + n <= area.y + area.h;
@@ -97,7 +100,7 @@ export class Completion {
       const on = this.top + i === this.sel;
       const st = on ? T.overlaySel : T.overlay;
       scr.fill(x, y0 + i, w, 1, ' ', st);
-      scr.text(x + 1, y0 + i, truncate(it.label, w - 7), st);
+      scr.text(x + 1, y0 + i, truncate(shown(it), w - 7), st);
       scr.text(x + w - 5, y0 + i, (it.kind || '').padStart(4).slice(0, 4), on ? st : T.overlayDim);
     }
     if (this.items.length > n) scr.text(x + w - 1, y0 + n - 1, '+', T.overlayDim);

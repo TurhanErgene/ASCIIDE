@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const ALL = ['start', 'learn', 'tour', 'restart', 'persist', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'keys', 'refs', 'symbols', 'definition', 'git', 'copy', 'search', 'split'];
+const ALL = ['start', 'learn', 'tour', 'restart', 'persist', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'keys', 'refs', 'symbols', 'assist', 'definition', 'git', 'copy', 'search', 'split'];
 const queue = process.argv.length > 2 ? process.argv.slice(2) : ALL;
 let failed = 0;
 

@@ -1,8 +1,8 @@
-import fs from 'node:fs';
 import { T } from './theme.js';
 import { LineInput } from './lineinput.js';
 import { listFiles, sameFile } from './files.js';
 import { finder, findPrefs, replaceIn } from './match.js';
+import { load, scan } from './scan.js';
 import { strWidth, truncate } from './width.js';
 
 // Search every file in the workspace. Runs in small slices between key
@@ -10,8 +10,6 @@ import { strWidth, truncate } from './width.js';
 
 const MAX_RESULTS = 2000;
 const MAX_REPLACE = 10000;
-const MAX_FILE = 2 * 1024 * 1024;
-const SLICE_MS = 12;
 
 // Build a line matcher: the first match, and `n`, how many there are.
 // Throws on a bad pattern (reported to the user).
@@ -97,47 +95,41 @@ export class SearchView {
       return this.onChange();
     }
     const max = this.replacing ? MAX_REPLACE : MAX_RESULTS;
-    const { files, partial } = listFiles(this.root, { limit: 50000, budgetMs: 1500 });
+    const { files, partial } = listFiles(this.root);
     const open = this.unsaved();
     this.partial = partial;
     this.skipped = 0;
     this.filesTotal = files.length;
     this.filesSearched = 0;
     this.state = 'searching';
-    let i = 0;
-    const step = () => {
-      if (gen !== this.gen) return; // a newer search took over
-      const t0 = Date.now();
-      while (i < files.length && this.results.length < max && Date.now() - t0 < SLICE_MS) {
-        const file = files[i++];
+    let shown = Date.now();
+    const alive = () => gen === this.gen && this.results.length < max; // else a newer search took over
+    const unsaved = (file) => (open.size ? [...open].find(([f]) => sameFile(f, file))?.[1] : undefined);
+    scan(files, {
+      alive,
+      get: (file) => {
+        const text = unsaved(file);
+        return text === undefined ? load(file) : { text };
+      },
+      each: (file, { text, large }) => {
         this.filesSearched++;
-        let text = open.size ? [...open].find(([f]) => sameFile(f, file))?.[1] : undefined;
-        if (text === undefined) {
-          let buf;
-          try {
-            if (fs.statSync(file).size > MAX_FILE) {
-              this.skipped++;
-              continue;
-            }
-            buf = fs.readFileSync(file);
-          } catch {
-            continue;
-          }
-          if (buf.subarray(0, 8000).includes(0)) continue; // binary
-          text = buf.toString('utf8');
-        }
+        if (large) this.skipped++;
+        if (text === null) return;
         const found = [];
         searchText(text, match, found, max - this.results.length);
-        const rel = this.rel(file);
+        const rel = found.length && this.rel(file);
         for (const f of found) this.results.push({ file, rel, ...f });
-      }
-      const more = i < files.length && this.results.length < max;
-      this.state = more ? 'searching' : 'done';
+        if (Date.now() - shown < 50) return;
+        shown = Date.now();
+        this.onChange();
+      },
+    }).then(() => {
+      if (gen !== this.gen) return;
+      this.state = 'done';
       this.truncated = this.results.length >= max;
       this.onChange();
-      if (more) setImmediate(step);
-    };
-    step();
+    });
+    this.onChange();
   }
 
   cancel() {
@@ -217,6 +209,7 @@ export class SearchView {
     const rows = this.replacing ? this.results.filter((r) => !this.out.has(r)) : this.results;
     const files = new Set(rows.map((r) => r.file)).size;
     const m = `${this.replacing ? rows.reduce((s, r) => s + r.n, 0) : rows.length}${this.truncated ? '+' : ''} matches in ${files} file${files === 1 ? '' : 's'}`;
+    if (this.state !== 'searching' && (this.partial || this.skipped)) return `${m}, ${[this.partial && 'not all files looked at', this.skipped && `${this.skipped} too large`].filter(Boolean).join(', ')}`;
     return this.state === 'searching' ? `${m}  (searching ${this.filesSearched}/${this.filesTotal})` : m;
   }
 
