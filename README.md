@@ -18,6 +18,7 @@ any server you can SSH into, with VS Code-like keys.
 - **Errors:** a list of all of them (`Ctrl+K` `X`), `F8` to the next, and quick fixes
   (`Ctrl+K` `.`), such as the import a Python name is missing
 - **Parameter hints** while you type a call
+- **Folding** (`Ctrl+K` `L`) and **snippets**: `for` and `Tab` write the loop
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
 - **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
@@ -111,6 +112,7 @@ on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up
 | `Alt+E` | explorer |
 | `Alt+O` or `Ctrl+P` | open a file by name |
 | `Alt+J` | go to a function or class by name; `Tab` looks in the whole project |
+| `Ctrl+K` then `L` | fold the block at the cursor, or open it; `0` folds all, `9` none |
 | `Alt+F` | search in every file; `F4` goes to the next result, `Tab` replaces |
 | `Alt+G` | git |
 | `F5` / `Shift+F5` | run or build / stop |
@@ -177,18 +179,11 @@ them on and tells keys apart, as Ghostty does. In others they can arrive as
 `Ctrl+A` and `Ctrl+E`, which select everything and open the explorer. `acd keys`
 shows what arrives.
 
-In a shell `Option+Left` / `Right` go by word; elsewhere they move the focus.
-To go by word in the editor too, and to have `Ctrl+A` / `Ctrl+E` for the line, put
-this in the settings. Select all and the explorer then need other keys:
-
-```json
-"keybindings": {
-  "alt+left": ["editor.wordLeft", "focus.left"],
-  "alt+right": ["editor.wordRight", "focus.right"],
-  "ctrl+a": "editor.lineStart",
-  "ctrl+e": "editor.lineEnd"
-}
-```
+In a shell `Option+Left` / `Right` go by word. The first time you press one in the
+editor, Asciide asks whether it should go by word there too. That is the *Mac style*:
+`Option+arrows` by word (`Shift` selects), `Ctrl+A` / `Ctrl+E` to the start and end
+of the line, and `Alt+A` for select all. Without it, `Option+arrows` move to the next
+pane. `F1`, then *Settings: Mac style* switches it.
 
 To use `Option` as `Alt` for everything, tell your terminal once. `Option`
 then no longer types signs, which matters if your keyboard needs it for `@`, `[` or `{`:
@@ -239,7 +234,8 @@ A list opens after two letters: words from your open files and the language's
 keywords. `Tab` or `Enter` accepts, `Esc` closes, `Alt+/` asks for it.
 
 Install a language server on the machine Asciide runs on and its suggestions
-and errors appear too:
+and errors appear too. `F1`, then *Settings: Install a language server* does it
+for Python, JavaScript and TypeScript:
 
 | Language | Server |
 | --- | --- |
@@ -248,6 +244,19 @@ and errors appear too:
 | C, C++ | clangd |
 | Verilog, SystemVerilog | verible-verilog-ls or svls |
 
+
+### Snippets
+
+Type `for`, `if`, `def`, `function` or the like on a line of its own and press
+`Tab` for the whole block. `Tab` then goes to the next place to fill in,
+`Shift+Tab` back, and `Esc` ends it. `F1`, then *Edit: Insert a snippet* lists them.
+
+Your own go in the settings, by file extension, or `"*"` for every file. `$1` and
+`${2:text}` are places to fill in, `$0` is the last one, and `\t` is one indent:
+
+```json
+"snippets": { "py": { "pr": "print($0)", "t": ["def test_$1():", "\t$0"] } }
+```
 
 ## Git
 

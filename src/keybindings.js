@@ -57,6 +57,12 @@ export const COMMANDS = {
   'editor.jumpSelectDown': { label: 'Select 20 lines down', when: 'editor' },
   'editor.wordLeft': { label: 'Move one word left', when: 'editor' },
   'editor.wordRight': { label: 'Move one word right', when: 'editor' },
+  'editor.selectWordLeft': { label: 'Select one word left', when: 'editor' },
+  'editor.selectWordRight': { label: 'Select one word right', when: 'editor' },
+  'editor.selectAll': { label: 'Select all', when: 'editor' },
+  'editor.fold': { label: 'Fold the block here, or open it', when: 'editor' },
+  'editor.foldAll': { label: 'Fold everything', when: 'editor' },
+  'editor.unfoldAll': { label: 'Open every fold', when: 'editor' },
   'editor.lineStart': { label: 'Move to the start of the line', when: 'editor' },
   'editor.lineEnd': { label: 'Move to the end of the line', when: 'editor' },
   'editor.format': { label: 'Format the file', when: 'any' },
@@ -107,6 +113,10 @@ export const DEFAULT_BINDINGS = {
   'ctrl+.': ['editor.fix'], // VS Code's key; few terminals can send it
   'ctrl+k space': ['editor.parameters'],
   'ctrl+shift+space': ['editor.parameters'],
+  'ctrl+k l': ['editor.fold'],
+  'ctrl+k ctrl+l': ['editor.fold'],
+  'ctrl+k 0': ['editor.foldAll'],
+  'ctrl+k 9': ['editor.unfoldAll'],
   'ctrl+w': ['window.close'],
   'ctrl+shift+k': ['editor.deleteLine'],
   'ctrl+/': ['editor.toggleComment'],
@@ -157,6 +167,17 @@ export const DEFAULT_BINDINGS = {
 };
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];
 
+// What "macStyle" in the settings changes, on a Mac.
+export const MAC_STYLE = {
+  'alt+left': ['editor.wordLeft', 'focus.left'],
+  'alt+right': ['editor.wordRight', 'focus.right'],
+  'alt+shift+left': ['editor.selectWordLeft'],
+  'alt+shift+right': ['editor.selectWordRight'],
+  'ctrl+a': ['editor.lineStart'],
+  'ctrl+e': ['editor.lineEnd'],
+  'alt+a': ['editor.selectAll'],
+};
+
 const NAMES = { esc: 'escape', return: 'enter', del: 'delete', pgup: 'pageup', pgdn: 'pagedown', ins: 'insert', slash: '/' };
 const MODS = { option: 'alt', opt: 'alt' }; // as a Mac calls it
 
@@ -193,8 +214,8 @@ export function keyId(k) {
 // Defaults merged with the settings' "keybindings": { "ctrl+d": "cmd" or
 // ["cmd", ...], "alt+up": null to free a key }. Binding or freeing a single
 // key also drops the default pairs that start with it.
-export function buildBindings(user = {}) {
-  const map = new Map(Object.entries(DEFAULT_BINDINGS).map(([k, v]) => [normalizeKey(k), v]));
+export function buildBindings(user = {}, style = null) {
+  const map = new Map(Object.entries({ ...DEFAULT_BINDINGS, ...style }).map(([k, v]) => [normalizeKey(k), v]));
   const warnings = [];
   const own = new Set();
   const dropPairs = (first) => {

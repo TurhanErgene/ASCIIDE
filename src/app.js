@@ -35,9 +35,11 @@ import * as replace from './replace.js';
 import { pbcopy, usesPbcopy } from './pasteboard.js';
 import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
-import { COMMANDS, DEFAULT_BINDINGS, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
+import { COMMANDS, DEFAULT_BINDINGS, MAC_STYLE, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { DEFAULT_SERVERS, HOW_TO, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId, uriOf } from './lsp.js';
+import * as snippets from './snippets.js';
+import * as install from './install.js';
 import { fileKey, listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
 import { addFile } from './recent.js';
@@ -130,6 +132,10 @@ Editing (VS Code keys)
   Ctrl+F2            select every match at once (Ctrl+Shift+L too, where the
                      terminal sends it)
   "acd learn" in a terminal outside Asciide is a short game to practise the keys.
+  Ctrl+K L           fold the block at the cursor, or open it (a click on the "|"
+                     beside a line does the same)   Ctrl+K 0 all   Ctrl+K 9 none
+  for, if, def ... and Tab   the whole block; Tab goes to the next place to
+                     fill in, Esc ends that. F1 > "Insert a snippet" lists them
   F1 > "Help: List all key bindings" shows every key. To change one:
   F1 > "Settings: Change keys" (Ctrl+K Ctrl+S outside a shell), Enter on the
   command, press the new key, Enter.
@@ -512,6 +518,7 @@ export class App {
     this.macApp = mac || null;
     this.escArrows = arrowsAreEsc(mac);
     this.metaSeen = false;
+    this.applyKeys(); // "macStyle" is only for a Mac's keyboard
     if (mac) readLayout().then((l) => l && this.setLayout(l));
   }
 
@@ -699,6 +706,7 @@ export class App {
       this.onSecondKey(k);
     } else {
       const word = this.wordKey(k);
+      if (this.askMacStyle(k)) return this.requestRender();
       if (word) this.routeKey(word);
       else if (!this.vscodeKey(k)) {
         const p = this.matchPrefix(k);
@@ -732,6 +740,31 @@ export class App {
     if (!this.mac || !this.inShell() || !k.alt || k.ctrl || k.shift || !['left', 'right'].includes(k.name)) return null;
     if (Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === `alt+${k.name}`)) return null;
     return { ...k, raw: k.name === 'left' ? '\x1bb' : '\x1bf' };
+  }
+
+  // Option+Left / Right in the editor go by word in every other Mac app. The
+  // first time one is pressed there, ask which way it should be here.
+  askMacStyle(k) {
+    if (!this.mac || this.cfg.macStyle !== null || this.askedStyle || this.coach) return false;
+    if (this.focus !== 'editor' || !this.curDoc() || !k.alt || k.ctrl || !['left', 'right'].includes(k.name)) return false;
+    if (Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === `alt+${k.name}`)) return false;
+    this.askedStyle = true;
+    this.ask('Option+Left / Right: go by word, as in other Mac apps?   y yes   n no, to the next pane   (F1 changes it later)', (a) => {
+      if (a.name === 'y' || a.name === 'n') this.setMacStyle(a.name === 'y');
+      if (!['y', 'n', 'escape'].includes(a.name)) return false;
+      this.prompt = null;
+      this.onKey(k); // now do what was pressed
+      return true;
+    });
+    return true;
+  }
+
+  setMacStyle(on) {
+    const err = this.editSettings((text) => setValue(text, 'macStyle', on));
+    if (err) return this.flash(`! not changed: ${err}`, 8000);
+    this.cfg.macStyle = on;
+    this.applyKeys();
+    this.flash(on ? 'Mac style: Option+arrows by word, Ctrl+A / Ctrl+E start / end of the line, Alt+A selects all' : 'Option+arrows go to the next pane', 8000);
   }
 
   // Said once: Option+T that types a sign leaves a new Mac user with no keys.
@@ -863,6 +896,14 @@ export class App {
         const [to, ctrl] = { wordLeft: ['left', true], wordRight: ['right', true], lineStart: ['home', false], lineEnd: ['end', false] }[name.slice(7)];
         return ed((x) => x.handleKey({ name: to, ctrl, alt: false, shift: false, raw: '' }, this.editorPageH()));
       }
+      case 'editor.selectWordLeft':
+      case 'editor.selectWordRight':
+        this.comp = null;
+        return ed((x) => x.handleKey({ name: name.slice(17).toLowerCase(), ctrl: true, alt: false, shift: true, raw: '' }, this.editorPageH()));
+      case 'editor.selectAll': return ed((x) => x.selectAll());
+      case 'editor.fold': return ed((x) => x.toggleFold());
+      case 'editor.foldAll': return ed((x) => x.foldAll());
+      case 'editor.unfoldAll': return ed((x) => x.unfoldAll());
       case 'editor.selectUp': return ed((x) => x.selectRows(-5));
       case 'editor.selectDown': return ed((x) => x.selectRows(5));
       case 'editor.jumpUp':
@@ -1067,8 +1108,10 @@ export class App {
       this.hover = null;
       if (k.name === 'escape' && !k.ctrl && !k.alt && !k.shift) return;
     }
+    if (k.name === 'tab' && !k.ctrl && !k.alt && !(this.comp && d.snippet) && snippets.tab(this, d, k.shift)) return params.close(this);
     if (this.comp && this.compKey(k, d)) return this.sig && params.after(this, d);
     if (this.sig && k.name === 'escape' && !k.ctrl && !k.alt && !k.shift) return params.close(this);
+    if (d.snippet && k.name === 'escape' && !k.ctrl && !k.alt && !k.shift && snippets.end(d)) return;
     const msg = d.handleKey(k, this.editorPageH());
     if (msg) this.flash(msg);
     this.lspTouch(d, k.ctrl && k.name === 's');
@@ -1194,6 +1237,8 @@ export class App {
       else this.focusEditor();
       const d = this.curDoc();
       if (!d || row < 0 || row >= p.rect.h) return;
+      const mark = d.gutter(p.rect.w) - 2; // the "|" beside a line: folds it
+      if (col >= mark && col < mark + 2 && clicks === 1 && d.rowOf(d.top) + row < d.rowCount) return void d.toggleFold(d.lineOf(d.rowOf(d.top) + row));
       this.drag = { kind: 'editor', rect: p.rect, x: m.x, y: m.y, on: d };
       this.mouseToDoc(d, p.rect, m, m.shift);
       if (clicks === 2) d.selectWord();
@@ -1219,7 +1264,7 @@ export class App {
   mouseToDoc(d, r, m, extend) {
     d.extra = [];
     const gw = d.gutter(r.w);
-    const ln = Math.max(0, Math.min(d.lines.length - 1, d.top + m.y - r.y));
+    const ln = d.lineOf(Math.max(0, d.rowOf(d.top) + m.y - r.y));
     const want = Math.max(0, m.x - r.x - gw + d.scrollX);
     const line = d.lines[ln];
     let i = 0;
@@ -1260,9 +1305,10 @@ export class App {
     } else if (p.kind === 'editor') {
       const d = p.other ? this.wins[p.idx] : this.curDoc();
       if (!d) return;
-      d.top = Math.max(0, Math.min(d.lines.length - 1, d.top + n));
+      d.scroll(n);
       // The cursor stays on screen; a selection stays while its end does.
-      const cy = Math.max(d.top, Math.min(d.top + p.rect.h - 1, d.lines.length - 1, d.cy));
+      const top = d.rowOf(d.top);
+      const cy = d.lineOf(Math.max(top, Math.min(top + p.rect.h - 1, d.rowCount - 1, d.rowOf(d.cy))));
       if (cy === d.cy) return;
       d.cy = cy;
       d.setX(Math.min(d.cx, d.line().length));
@@ -1306,7 +1352,7 @@ export class App {
         this.flash(`${cmd} started: completions and errors for this language`);
         break;
       }
-      if (!c && id === 'py') this.flash('tip: pip install pyright (or python-lsp-server) for Python completions and errors');
+      if (!c && (id === 'py' || id === 'js')) this.flash('no language server for errors and hints: Ctrl+K I offers to install one');
       this.lsps.set(id, c);
     }
     if (c && !c.dead) {
@@ -1493,6 +1539,7 @@ export class App {
     const how = HOW_TO[d.lang?.id];
     if (!how) return this.flash('Asciide knows no language server for this kind of file: "lsp" in the settings adds one');
     if (this.cfg?.lsp === false) return this.flash('language servers are off in the settings ("lsp": false)');
+    if (install.offer(this, d.lang.id)) return;
     const text = [
       'No language server for this language found.',
       '',
@@ -1722,12 +1769,22 @@ export class App {
     const i = this.terms.indexOf(s);
     if (i < 0) return;
     if (s.run) return runner.finished(this, s, code);
+    const { done } = s.tool || {};
+    if (done && code) {
+      // what went wrong stays to be read
+      s.note(`[failed with code ${code}   close it with ${this.names(`Alt+${this.key('terminal')} x`)}]`, true, () => (done(code), this.requestRender()));
+      return;
+    }
     this.terms[i] = null;
     s.dispose();
     this.flash(`terminal ${i + 1} exited${code ? ` with code ${code}` : ''}`);
     if (i === this.panes.term?.other) this.panes.term = null;
     if (i === this.termIdx) this.pickTerminal();
     this.compactTerms(i);
+    if (done) {
+      this.focusEditor();
+      done(0);
+    }
     this.requestRender();
   }
 
@@ -1929,7 +1986,7 @@ export class App {
 
   applyKeys() {
     this.prefix = Object.fromEntries(Object.entries(this.cfg.keys).map(([what, l]) => [l, what]));
-    const kb = buildBindings(this.cfg.keybindings);
+    const kb = buildBindings(this.cfg.keybindings, this.mac && this.cfg.macStyle ? MAC_STYLE : null);
     this.bindings = kb.map;
     // Asciide's own Alt+J gives way to a letter chosen in "keys".
     if (this.prefix.j && !Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === 'alt+j')) {
@@ -2626,6 +2683,13 @@ export class App {
     });
   }
 
+  // Run an editor command from the list of commands.
+  inEditor(cmd) {
+    if (!this.curDoc()) return this.flash('no file open');
+    this.focusEditor();
+    this.runCommand(cmd);
+  }
+
   commandList() {
     const P = 'Alt+';
     const [Tk, Wk] = [this.key('terminal'), this.key('window')];
@@ -2668,6 +2732,13 @@ export class App {
       { label: `Edit: Move ${this.cfg.jumpLines} lines up`, keys: 'Alt+PgUp', run: () => this.jumpLines(-1) },
       { label: 'Edit: Move the line up', keys: 'Alt+Up', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineUp')) : this.flash('no file open')) },
       { label: 'Edit: Move the line down', keys: 'Alt+Down', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineDown')) : this.flash('no file open')) },
+      { label: 'Edit: Fold the block here, or open it', keys: 'Ctrl+K L', run: () => this.inEditor('editor.fold') },
+      { label: 'Edit: Fold everything', keys: 'Ctrl+K 0', run: () => this.inEditor('editor.foldAll') },
+      { label: 'Edit: Open every fold', keys: 'Ctrl+K 9', run: () => this.inEditor('editor.unfoldAll') },
+      { label: 'Edit: Select all', keys: this.mac && this.cfg.macStyle ? 'Alt+A' : 'Ctrl+A', run: () => this.inEditor('editor.selectAll') },
+      ...(this.mac ? [{ label: `Settings: Mac style for moving in text (now ${this.cfg.macStyle ? 'on' : 'off'})`, keys: '', run: () => this.setMacStyle(!this.cfg.macStyle) }] : []),
+      { label: 'Edit: Insert a snippet', keys: 'its word, Tab', run: () => (this.curDoc() ? (this.focusEditor(), snippets.list(this, this.curDoc())) : this.flash('no file open')) },
+      { label: 'Settings: Install a language server (errors, hints)', keys: '', run: () => install.list(this) },
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
       { label: 'Edit: Undo the last rename or replace in files', keys: '', run: () => refs.undo(this) },

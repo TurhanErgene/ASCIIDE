@@ -278,17 +278,40 @@ test('Cmd+Left in a shell is the Ctrl+A it knows', () => {
   assert.deepEqual(sent, ['\x01', '\x05']);
 });
 
-test('the README\'s keys for moving by word and line', (t) => {
-  const readme = fs.readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const keys = JSON.parse(`{${/```json\r?\n("keybindings": \{\s+"alt\+left"[^`]+)```/.exec(readme)[1]}}`).keybindings;
-  const { app, from } = editing(t, { keys });
-  app.escArrows = true;
-  assert.equal(from(8, '\x1bb'), 4);
-  assert.ok(from(4, '\x1bf') > 4);
+test('Mac style: asked at the first Option+arrow in the editor, and only there', (t) => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-style-')), 'config.json');
+  const was = process.env.ASCIIDE_CONFIG;
+  process.env.ASCIIDE_CONFIG = file;
+  t.after(() => (process.env.ASCIIDE_CONFIG = was));
+  const { app, from } = editing(t);
+  app.applyKeys();
+  assert.equal(from(8, '\x1b[1;3D'), 8, 'it asks first');
+  assert.match(app.prompt.text, /Option\+Left/);
+  press(app, 'y');
+  assert.equal(app.prompt, null);
+  assert.equal(app.curDoc().cx, 4, 'and then does it');
+  assert.match(fs.readFileSync(file, 'utf8'), /"macStyle": true/);
   assert.equal(from(8, '\x01'), 0);
-  assert.equal(from(8, '\x05'), 13);
-  assert.equal(app.focus, 'editor');
-  app.focus = 'explorer';
-  press(app, '\x1b[1;3C');
-  assert.notEqual(app.focus, 'explorer', 'outside the editor the arrows still move the focus');
+  assert.equal(from(8, '\x1b[1;4D'), 4);
+  assert.equal(app.curDoc().selText(), 'two ');
+  app.focus = 'terminal';
+  press(app, '\x01');
+  assert.deepEqual(app.terms[0].sent, ['\x01'], 'a shell keeps its keys');
+  app.setMacStyle(false);
+  from(8, '\x1b[1;3D');
+  assert.equal(app.focus, 'explorer');
+  assert.equal(app.prompt, null, 'never asked again');
+  from(8, '\x01');
+  assert.ok(app.curDoc().selRange());
+});
+
+test('Mac style is not for other keyboards', (t) => {
+  const { app, from } = editing(t, { mac: false });
+  from(8, '\x1b[1;3D');
+  assert.equal(app.prompt, null);
+  assert.equal(app.focus, 'explorer');
+  app.cfg.macStyle = true;
+  app.applyKeys();
+  from(8, '\x01');
+  assert.ok(app.curDoc().selRange());
 });

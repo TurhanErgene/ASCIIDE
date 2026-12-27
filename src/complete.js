@@ -81,6 +81,7 @@ export class Completion {
   move(d) {
     const n = this.items.length;
     if (!n) return;
+    this.moved = true; // the user picks, so Tab is not for a snippet
     this.sel = (this.sel + d + n) % n;
   }
 

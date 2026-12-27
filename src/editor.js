@@ -5,6 +5,7 @@ import { charWidth, strWidth, truncate } from './width.js';
 import { detectLang, tokenize } from './highlight.js';
 import { conflictsOf, partOf } from './conflicts.js';
 import { finder } from './match.js';
+import { allFolds, foldAt, foldEnd, follow } from './folds.js';
 
 // A plain-text editing window: cursor, selection, scrolling, auto-indent,
 // undo/redo, search and syntax colours.
@@ -73,6 +74,10 @@ export class Doc {
     this.picked = null; // the word Ctrl+D last selected
     this.extra = []; // more cursors (Ctrl+D): { anchor, cy, cx, want }
     this.multi = false; // an edit at every cursor is under way
+    this.folds = new Set(); // lines whose block is hidden (folds.js)
+    this.breaks = new Set(); // lines with a breakpoint (debug.js)
+    this.seen = null; // the text these two were last right for
+    this.vis = null; // with folds: the lines that show
     this.top = 0;
     this.scrollX = 0; // first visible column
     this.undoStack = [];
@@ -150,6 +155,117 @@ export class Doc {
     return this.lines[this.cy];
   }
 
+  // ------------------------------------------------------------ folding
+
+  // Bring the folds and breakpoints in step with the text.
+  sync() {
+    if (!this.folds.size && !this.breaks.size) {
+      this.seen = this.vis = null;
+      return;
+    }
+    if (this.seen?.rev !== this.rev) {
+      if (this.seen) {
+        const to = follow(this.seen.lines, this.lines);
+        for (const set of [this.folds, this.breaks]) {
+          const now = [...set].map(to).filter((i) => i >= 0);
+          set.clear();
+          for (const i of now) set.add(i);
+        }
+      }
+      this.seen = { rev: this.rev, lines: this.lines.slice() };
+      this.vis = null;
+    }
+    if (!this.folds.size) return void (this.vis = null);
+    if (this.vis) return;
+    this.vis = [];
+    let hidden = -1; // the last line some fold hides
+    for (let i = 0; i < this.lines.length; i++) {
+      if (this.folds.has(i)) {
+        const end = foldEnd(this.lines, i);
+        if (end === i) this.folds.delete(i);
+        else {
+          if (i > hidden) this.vis.push(i);
+          hidden = Math.max(hidden, end);
+          continue;
+        }
+      }
+      if (i > hidden) this.vis.push(i);
+    }
+    if (!this.folds.size) this.vis = null;
+  }
+
+  // Lines and the rows they stand in, which differ once something is folded.
+  // A hidden line is in the row of the one that hides it.
+  rowOf(ln) {
+    this.sync();
+    if (!this.vis) return ln;
+    let a = 0;
+    let b = this.vis.length - 1;
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (this.vis[m] <= ln) a = m;
+      else b = m - 1;
+    }
+    return a;
+  }
+
+  get rowCount() {
+    this.sync();
+    return this.vis ? this.vis.length : this.lines.length;
+  }
+
+  lineOf(row) {
+    this.sync();
+    return this.vis ? this.vis[clamp(row, 0, this.vis.length - 1)] : clamp(row, 0, this.lines.length - 1);
+  }
+
+  hidden(ln) {
+    this.sync();
+    return !!this.vis && this.vis[this.rowOf(ln)] !== ln;
+  }
+
+  // Open whatever hides a line.
+  reveal(ln) {
+    if (!this.hidden(ln)) return;
+    for (const f of [...this.folds]) if (f < ln && foldEnd(this.lines, f) >= ln) this.folds.delete(f);
+    this.vis = null;
+  }
+
+  // Fold the block at the cursor, or open it again.
+  toggleFold(ln = this.cy) {
+    this.sync();
+    const at = this.folds.has(ln) ? ln : foldAt(this.lines, ln);
+    if (at < 0) return 'nothing to fold here';
+    this.vis = null;
+    if (this.folds.delete(at)) return null;
+    this.folds.add(at);
+    this.leaveFolds();
+    return null;
+  }
+
+  foldAll() {
+    this.sync();
+    for (const [i] of allFolds(this.lines)) this.folds.add(i);
+    this.vis = null;
+    if (!this.folds.size) return 'nothing to fold here';
+    this.leaveFolds();
+    return null;
+  }
+
+  unfoldAll() {
+    this.folds.clear();
+    this.vis = null;
+  }
+
+  // The cursor goes to the line that now hides it.
+  leaveFolds() {
+    this.extra = [];
+    if (!this.hidden(this.cy)) return;
+    this.anchor = null;
+    this.cy = this.lineOf(this.rowOf(this.cy));
+    this.setX(this.line().length);
+  }
+
   setX(x) {
     this.cx = x;
     this.want = visCol(this.line(), x);
@@ -197,8 +313,17 @@ export class Doc {
     this.hlFrom = 0;
   }
 
-  moveLines(dir) {
+  // The same with what is folded into them.
+  blockSpan() {
     const [a, b] = this.lineSpan();
+    this.sync();
+    let end = b;
+    if (this.vis) for (let i = a; i <= end; i++) if (this.folds.has(i)) end = Math.max(end, foldEnd(this.lines, i));
+    return [a, end];
+  }
+
+  moveLines(dir) {
+    const [a, b] = this.blockSpan();
     if (dir < 0 ? a === 0 : b >= this.lines.length - 1) return;
     if (!this.edit('moveLines')) return;
     const block = this.lines.splice(a, b - a + 1);
@@ -207,7 +332,7 @@ export class Doc {
   }
 
   copyLines(dir) {
-    const [a, b] = this.lineSpan();
+    const [a, b] = this.blockSpan();
     if (!this.edit('copyLines')) return;
     this.lines.splice(b + 1, 0, ...this.lines.slice(a, b + 1));
     this.shiftRows(dir > 0 ? b - a + 1 : 0);
@@ -230,7 +355,7 @@ export class Doc {
   comment(how = 'toggle') {
     const mark = this.lang?.line;
     if (!mark) return 'this file type has no line comments';
-    const [a, b] = this.lineSpan();
+    const [a, b] = this.blockSpan();
     const filled = this.lines.slice(a, b + 1).filter((l) => l.trim());
     const has = (l) => l.trimStart().startsWith(mark);
     if (!filled.length) return null;
@@ -289,8 +414,13 @@ export class Doc {
   jump(n, pageH, select = false) {
     if (select) this.anchor ??= { cy: this.cy, cx: this.cx };
     else this.anchor = null;
-    this.top = clamp(this.top + n, 0, Math.max(0, this.lines.length - pageH));
+    this.scroll(n, pageH);
     this.moveV(n);
+  }
+
+  // Scroll by n rows; the last page stays full where pageH is given.
+  scroll(n, pageH = 1) {
+    this.top = this.lineOf(clamp(this.rowOf(this.top) + n, 0, Math.max(0, this.rowCount - pageH)));
   }
 
   // ------------------------------------------------------- several cursors
@@ -680,14 +810,14 @@ export class Doc {
   // ------------------------------------------------------------ movement
 
   moveV(n) {
-    this.cy = clamp(this.cy + n, 0, this.lines.length - 1);
+    this.cy = this.lineOf(clamp(this.rowOf(this.cy) + n, 0, this.rowCount - 1));
     this.cx = idxAtVis(this.line(), this.want);
   }
 
   left() {
     if (this.cx > 0) this.setX(this.cx - (isLow(this.line().charCodeAt(this.cx - 1)) && this.cx >= 2 ? 2 : 1));
     else if (this.cy > 0) {
-      this.cy--;
+      this.cy = this.lineOf(this.rowOf(this.cy) - 1);
       this.setX(this.line().length);
     }
   }
@@ -695,8 +825,8 @@ export class Doc {
   right() {
     const l = this.line();
     if (this.cx < l.length) this.setX(this.cx + (isHigh(l.charCodeAt(this.cx)) ? 2 : 1));
-    else if (this.cy < this.lines.length - 1) {
-      this.cy++;
+    else if (this.rowOf(this.cy) < this.rowCount - 1) {
+      this.cy = this.lineOf(this.rowOf(this.cy) + 1);
       this.setX(0);
     }
   }
@@ -804,8 +934,8 @@ export class Doc {
         case 'right': this.wordRight(); break;
         case 'home': this.cy = 0; this.setX(0); break;
         case 'end': this.cy = this.lines.length - 1; this.setX(this.line().length); break;
-        case 'up': this.top = Math.max(0, this.top - 1); if (this.cy >= this.top + pageH) this.moveV(-1); break;
-        case 'down': this.top = Math.min(this.lines.length - 1, this.top + 1); if (this.cy < this.top) this.moveV(1); break;
+        case 'up': this.scroll(-1); if (this.rowOf(this.cy) >= this.rowOf(this.top) + pageH) this.moveV(-1); break;
+        case 'down': this.scroll(1); if (this.cy < this.top) this.moveV(1); break;
       }
     } else if (!k.alt) {
       switch (k.name) {
@@ -881,10 +1011,15 @@ export class Doc {
     const gw = this.gutter(r.w);
     const bw = this.blameW;
     const tw = Math.max(1, r.w - gw);
-    if (this.centerNext && (this.cy < this.top || this.cy >= this.top + r.h)) this.top = Math.max(0, this.cy - Math.floor(r.h / 2));
+    for (const c of this.cursors()) this.reveal(c.cy);
+    const cur = this.rowOf(this.cy);
+    let top = this.rowOf(this.top);
+    if (this.centerNext && (cur < top || cur >= top + r.h)) top = Math.max(0, cur - Math.floor(r.h / 2));
     this.centerNext = false;
-    if (this.cy < this.top) this.top = this.cy;
-    if (this.cy >= this.top + r.h) this.top = this.cy - r.h + 1;
+    if (cur < top) top = cur;
+    if (cur >= top + r.h) top = cur - r.h + 1;
+    this.top = this.lineOf(top);
+    const rows = this.rowCount;
     const vc = visCol(this.line(), this.cx);
     if (vc < this.scrollX) this.scrollX = vc;
     if (vc >= this.scrollX + tw) this.scrollX = vc - tw + 1;
@@ -895,9 +1030,9 @@ export class Doc {
     const sel = this.cursors().map(range).filter(Boolean);
     const clashes = conflictsOf(this);
     for (let i = 0; i < r.h; i++) {
-      const ln = this.top + i;
+      const ln = this.lineOf(top + i);
       const y = r.y + i;
-      if (ln >= this.lines.length) {
+      if (top + i >= rows) {
         scr.text(r.x + bw, y, ' '.repeat(digits) + '~', T.dim);
         continue;
       }
@@ -908,22 +1043,25 @@ export class Doc {
       scr.text(r.x + bw, y, String(ln + 1).padStart(digits + 1) + ' ', gst);
       if (dg) scr.text(r.x + bw + digits + 2, y, (dg.sev === 1 ? 'E' : dg.sev === 2 ? 'W' : 'i') + ' ', dg.sev === 1 ? T.diagError : dg.sev === 2 ? T.diagWarn : T.diagInfo);
       else {
-        const [mark, st] = { upper: ['< ', T.diffAdd], lower: ['> ', T.dir], base: [': ', T.dim], mark: ['# ', T.error] }[part] || ['| ', gst];
+        const [mark, st] = { upper: ['< ', T.diffAdd], lower: ['> ', T.dir], base: [': ', T.dim], mark: ['# ', T.error] }[part] || (this.vis && this.folds.has(ln) ? ['+ ', T.gutterCur] : ['| ', gst]);
         scr.text(r.x + bw + digits + 2, y, mark, st);
       }
       this.drawLine(scr, r.x + gw, y, ln, tw, sel, part === 'mark' ? T.error : null);
+      const after = this.vis && this.folds.has(ln) ? `... ${foldEnd(this.lines, ln) - ln} lines` : this.aside?.(ln);
+      const at = after ? visCol(this.lines[ln], this.lines[ln].length) + 2 - this.scrollX : 0;
+      if (after && at >= 0 && at < tw - 4) scr.text(r.x + gw + at, y, truncate(after, tw - at), T.dim);
     }
     // The terminal shows one cursor; draw the others. Not at a selection: the
     // block would look like one more selected character.
     for (const c of this.extra) {
       if (range(c)) continue;
       const x = visCol(this.lines[c.cy], c.cx) - this.scrollX;
-      const y = c.cy - this.top;
+      const y = this.rowOf(c.cy) - top;
       if (x < 0 || x >= tw || y < 0 || y >= r.h) continue;
       const at = (r.y + y) * scr.cols + r.x + gw + x;
       scr.st[at] = scr.st[at] ? `${scr.st[at]};7` : '7';
     }
-    return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + this.cy - this.top } : null;
+    return focused ? { x: r.x + gw + vc - this.scrollX, y: r.y + cur - top } : null;
   }
 
   drawLine(scr, x, y, ln, tw, sel, plain = null) {

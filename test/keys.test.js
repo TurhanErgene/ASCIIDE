@@ -197,9 +197,19 @@ test('Alt+PgDn / PgUp move 20 lines, Shift selects, Ctrl+G takes +50', () => {
   assert.equal(w.d.cy, 91);
 });
 
-test('Ctrl+K I without a language server says what one is and how to get it', async () => {
+test('Ctrl+K I without a language server offers to install one, or says how', async () => {
   const w = world();
   w.press(CTRLK, 'i');
+  if (w.app.prompt) {
+    assert.match(w.app.prompt.text, /Install typescript-language-server\?.*npm install -g typescript-language-server typescript@5/);
+    w.press('n');
+    assert.equal(w.app.prompt, null);
+    // and where npm is not there:
+    const was = process.env.PATH;
+    process.env.PATH = '';
+    w.press(CTRLK, 'i');
+    process.env.PATH = was;
+  }
   assert.match(w.app.hover.text, /npm install -g typescript-language-server typescript@5/);
   w.press(ESC);
   await new Promise((r) => setTimeout(r, 150)); // a lone Esc could be the start of a longer key

@@ -14,6 +14,7 @@ export const DEFAULTS = {
   tabSize: 4,
   insertSpaces: true,
   optionKeys: null, // Option+letter on a Mac: true = Alt, false = types its sign, null = Alt but for letters some languages need
+  macStyle: null, // on a Mac: Option+arrows by word, Ctrl+A / Ctrl+E for the line; null = ask once
   jumpLines: 20, // how far Alt+PgUp / PgDn move
   panelHeight: 0.4,
   sidebar: true,
@@ -25,6 +26,7 @@ export const DEFAULTS = {
   format: {}, // file extension -> [command, ...args]; false turns formatting off
   formatOnSave: false,
   keepUnsaved: true, // copies of unsaved text, for after a crash
+  snippets: {}, // language id, file extension or "*" -> { word: text or [lines] }
   run: {}, // file extension -> command line for F5; {file} is the file
   claude: null, // [command, ...args] of Claude Code; null finds it, false = off
   pwnls: null, // [command, ...args] of the secret scanner; null finds it, false = off
@@ -103,6 +105,10 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // bring it back after a crash or a power cut. false = keep none.
   // "keepUnsaved": false,
 
+  // Your own snippets: type the word and press Tab. "$1", "\${2:text}" are places
+  // to fill in, "$0" is the last one, "\\t" one indent. By file extension, or "*".
+  // "snippets": { "py": { "pr": "print($0)", "t": ["def test_$1():", "\\t$0"] } },
+
   // F5 runs the open file or the project. Your own command for a kind of file:
   // "run": { "py": "python3 -X dev {file}" },
 
@@ -110,6 +116,10 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // where they would type a sign. false = they type the sign; true = Alt too
   // for letters that Polish, French and some others need Option for.
   // "optionKeys": false,
+
+  // On a Mac: Option+Left / Right go by word in the editor and Ctrl+A / Ctrl+E to
+  // the start / end of the line. false = Option+arrows go to the next pane.
+  // "macStyle": true,
 
   // With pwnls installed, files with secrets that git would commit are marked
   // in the tree, and a commit with one asks first. false turns that off, a
@@ -250,6 +260,10 @@ export function normalize(raw) {
     if (typeof raw.optionKeys === 'boolean') cfg.optionKeys = raw.optionKeys;
     else warn.push('"optionKeys" must be true or false');
   }
+  if (raw.macStyle != null) {
+    if (typeof raw.macStyle === 'boolean') cfg.macStyle = raw.macStyle;
+    else warn.push('"macStyle" must be true or false');
+  }
   if (raw.mouse !== undefined) {
     if (typeof raw.mouse === 'boolean') cfg.mouse = raw.mouse;
     else warn.push('"mouse" must be true or false');
@@ -269,6 +283,12 @@ export function normalize(raw) {
       Object.values(raw.format).every((v) => Array.isArray(v) && v.length && v.every((x) => typeof x === 'string')));
     if (ok) cfg.format = raw.format;
     else warn.push('"format" must be false, or like { "py": ["black", "-q", "-"] }');
+  }
+  if (raw.snippets !== undefined) {
+    const group = (g) => g && typeof g === 'object' && !Array.isArray(g);
+    const text = (v) => typeof v === 'string' || (Array.isArray(v) && v.every((s) => typeof s === 'string'));
+    if (group(raw.snippets) && Object.values(raw.snippets).every((g) => group(g) && Object.values(g).every(text))) cfg.snippets = raw.snippets;
+    else warn.push('"snippets" must be like { "py": { "pr": "print($0)" } }');
   }
   if (raw.run !== undefined) {
     const ok = raw.run && typeof raw.run === 'object' && !Array.isArray(raw.run) && Object.values(raw.run).every((v) => typeof v === 'string' && v.trim());
