@@ -29,17 +29,20 @@ export class Palette {
   // onPick(item) is called as the marked item changes and onCancel() on Esc,
   // for lists that show a preview; `current` is the item to start on, and
   // `width` makes a narrow list at the right edge, to leave the rest in view.
-  constructor(items, { title = 'COMMANDS', note = '', boost = null, width = 0, wide = false, current = null, onPick = null, onCancel = null } = {}) {
+  constructor(items, { title = 'COMMANDS', note = '', boost = null, width = 0, wide = false, current = null, onPick = null, onCancel = null, onTab = null, q = '', foot = '', empty = 'no match' } = {}) {
     this.all = items;
     this.title = title;
     this.note = note;
     this.boost = boost; // optional (item, q) => extra score
-    this.q = '';
+    this.q = q;
+    this.onTab = onTab; // onTab(q): Tab goes to another list with the same text
+    this.foot = foot; // keys, on the lower edge
+    this.empty = empty;
     this.width = width;
     this.wide = wide; // use most of the screen, for lines of code
     this.onPick = onPick;
     this.onCancel = onCancel;
-    this.sel = Math.max(0, items.indexOf(current));
+    this.sel = q ? 0 : Math.max(0, items.indexOf(current));
     this.filter();
     this.picked = this.items[this.sel];
   }
@@ -58,6 +61,17 @@ export class Palette {
       this.items = scored.map((x) => x[1]);
     }
     this.sel = Math.max(0, Math.min(this.sel, this.items.length - 1));
+  }
+
+  // Another list for the same text, with the mark on the item it was on.
+  setItems(items, same = (a, b) => a === b) {
+    const at = this.items[this.sel];
+    this.all = items;
+    this.filter();
+    const i = at && (this.moved || !this.q) ? this.items.findIndex((x) => same(x, at)) : -1;
+    if (i >= 0) this.sel = i;
+    else if (!this.moved) this.sel = 0;
+    this.picked = this.items[this.sel];
   }
 
   // Returns { close: true, run?: item } or null to stay open.
@@ -79,6 +93,7 @@ export class Palette {
       return null;
     }
     const n = Math.max(1, this.items.length);
+    this.moved = ['up', 'down', 'pageup', 'pagedown'].includes(k.name);
     switch (k.name) {
       case 'escape': return { close: true };
       case 'enter': return { close: true, run: this.items[this.sel] };
@@ -86,6 +101,7 @@ export class Palette {
       case 'down': this.sel = (this.sel + 1) % n; return null;
       case 'pageup': this.sel = Math.max(0, this.sel - 10); return null;
       case 'pagedown': this.sel = Math.min(n - 1, this.sel + 10); return null;
+      case 'tab': return void this.onTab?.(this.q) ?? null;
       case 'backspace':
         this.q = [...this.q].slice(0, -1).join('');
         this.filter();
@@ -125,10 +141,11 @@ export class Palette {
     scr.text(x + 2, y, `[ ${this.title} ]`, T.overlayBorder);
     const count = `${this.items.length}${this.note}`;
     scr.text(x + w - 3 - count.length, y, ` ${count} `, T.overlayDim);
+    if (this.foot && w > this.foot.length + 6) scr.text(x + Math.floor((w - this.foot.length - 2) / 2), y + h - 1, ` ${this.foot} `, T.overlayDim);
     const prompt = '> ' + this.q;
     scr.text(x + 2, y + 1, truncate(prompt, w - 4), T.overlay);
     const top = Math.max(0, this.sel - listH + 1);
-    if (!this.items.length) scr.text(x + 2, y + 3, 'no match', T.overlayDim);
+    if (!this.items.length) scr.text(x + 2, y + 3, this.empty, T.overlayDim);
     for (let i = 0; i < listH; i++) {
       const c = this.items[top + i];
       if (!c) break;

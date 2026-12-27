@@ -207,7 +207,7 @@ test('Ctrl+K H without a file says what is missing', () => {
   const w = world({ repo: false });
   w.press('\x0b', 'h');
   assert.match(w.say(), /^Ctrl\+K then H works in a file: open one with Alt\+O first/);
-  w.press('\x0b', 'j');
+  w.press('\x0b', 'y');
   assert.match(w.say(), /nothing bound to that/);
 });
 

@@ -13,6 +13,8 @@ any server you can SSH into, with VS Code-like keys.
   Verilog), and word completion without one
 - **Run and build** with `F5`: the open file, npm scripts, make, cargo or go;
   `F4` jumps to the errors
+- **Go to a function or class** by name with `Alt+J`, in the open file or, with
+  `Tab`, in the whole project
 - **Go to definition** with `F12` (`Shift+F12` back) and information about a
   word with `Ctrl+K Ctrl+I`
 - **Find every use** of a name with `Shift+Alt+F12`, and rename it in every
@@ -31,7 +33,9 @@ any server you can SSH into, with VS Code-like keys.
 - **Ten colour themes,** dark, light and high contrast
 - **Everything from the keyboard.** The mouse works too
 
-Tested on Windows, Linux and macOS; for a Mac, see [On a Mac](#on-a-mac).
+Used daily on Windows. On Linux and macOS the automatic tests pass, but it has had
+little real use there: please [report](https://github.com/TurhanErgene/ASCIIDE/issues)
+anything odd. For a Mac, see [On a Mac](#on-a-mac).
 
 ![Asciide: file tree with git marks, a Python file with completions, and a shell](docs/editor.png)
 
@@ -103,6 +107,7 @@ on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up
 | `Alt+1`-`9` | go to an editor window |
 | `Alt+E` | explorer |
 | `Alt+O` or `Ctrl+P` | open a file by name |
+| `Alt+J` | go to a function or class by name; `Tab` looks in the whole project |
 | `Alt+F` | search in every file; `F4` goes to the next result, `Tab` replaces |
 | `Alt+G` | git |
 | `F5` / `Shift+F5` | run or build / stop |
@@ -296,6 +301,11 @@ the list you search for a pattern (regex); `$1` in the new text is then its firs
 group, `\n` a line break.
 
 ## Definitions
+
+`Alt+J`, or `Ctrl+K` then `J`, lists the functions, classes and the like in the open
+file. Type part of a name (`Box.open` works too) and press `Enter`; `Shift+F12` comes
+back. `Tab` lists those of the whole project. The project's list, and the file's
+without a language server, comes from the text, so unusual code can be missed.
 
 `F12` goes to where the word under the cursor is defined, `Shift+F12` comes
 back. With a language server it searches the whole project; without one, the

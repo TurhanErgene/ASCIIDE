@@ -28,7 +28,7 @@ function world(conf = null, lines = 200) {
   const pick = (q) => press('\x0b', '\x13', ...q, '\r'); // Ctrl+K Ctrl+S, filter, Enter
   return { app, d: app.curDoc(), press, pick, say: () => app.note?.text || '', ask: () => app.prompt?.text || '', saved: () => parseJsonc(fs.readFileSync(CONF, 'utf8')) };
 }
-const [ESC, ENTER, BACK, DEL, ALTM, ALTJ, CTRLP, CTRLK] = ['\x1b', '\r', '\x7f', '\x1b[3~', '\x1bm', '\x1bj', '\x10', '\x0b'];
+const [ESC, ENTER, BACK, DEL, ALTM, ALTU, CTRLP, CTRLK] = ['\x1b', '\r', '\x7f', '\x1b[3~', '\x1bm', '\x1bu', '\x10', '\x0b'];
 const done = (w) => (assert.equal(w.app.palette?.title, 'CHANGE A KEY'), w.app.palette = null);
 
 test('a new key works at once, is saved, and shows in the lists', () => {
@@ -116,10 +116,12 @@ test('the Alt letters', () => {
   w.press('e');
   assert.match(w.ask(), /^Alt\+E is for "Explorer"/);
   w.press('j');
+  assert.match(w.ask(), /^Alt\+J is for "Go to a function or class/);
+  w.press('u');
   done(w);
-  assert.equal(w.saved().keys.git, 'j');
+  assert.equal(w.saved().keys.git, 'u');
   assert.equal(w.saved().keys.terminal, 't');
-  w.press(ALTJ);
+  w.press(ALTU);
   assert.equal(w.app.sideView, 'git');
 });
 

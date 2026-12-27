@@ -24,6 +24,7 @@ import * as conflicts from './conflicts.js';
 import * as gitops from './gitops.js';
 import * as runner from './runner.js';
 import * as refs from './refs.js';
+import * as symbols from './symbols.js';
 import * as history from './history.js';
 import * as claude from './claude.js';
 import { Keeper, bringBack } from './recover.js';
@@ -151,6 +152,12 @@ Completion
   installed (Python: pyright or pylsp). Up/Down pick, Tab or Enter accept,
   Esc closes, Alt+/ asks for it. Errors from the server show as E / W in the
   gutter, and the message in the status bar when the cursor is on that line.
+
+Functions and classes
+  Alt+J (or Ctrl+K J) lists the ones in the open file. Type part of a name,
+  Enter goes there, Shift+F12 comes back. Tab lists those of the whole project.
+  A name in a class is found as Class.name too. In the open file the list comes
+  from the language server when there is one, otherwise from the text.
 
 Definitions
   F12 goes to where the word under the cursor is defined, Shift+F12 back.
@@ -808,6 +815,7 @@ export class App {
       case 'focus.up': return this.moveFocus('up');
       case 'focus.down': return this.moveFocus('down');
       case 'file.quickOpen': return this.quickOpen();
+      case 'go.symbol': return symbols.inFile(this);
       case 'run.start': return runner.start(this);
       case 'run.stop': return runner.stop(this);
       case 'run.choose': return runner.pick(this);
@@ -1882,6 +1890,11 @@ export class App {
     this.prefix = Object.fromEntries(Object.entries(this.cfg.keys).map(([what, l]) => [l, what]));
     const kb = buildBindings(this.cfg.keybindings);
     this.bindings = kb.map;
+    // Asciide's own Alt+J gives way to a letter chosen in "keys".
+    if (this.prefix.j && !Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === 'alt+j')) {
+      this.bindings.delete('alt+j');
+      this.bindings.delete('ctrl+k j');
+    }
     return kb.warnings;
   }
 
@@ -2575,6 +2588,7 @@ export class App {
   commandList() {
     const P = 'Alt+';
     const [Tk, Wk] = [this.key('terminal'), this.key('window')];
+    const goKey = this.keyOf('go.symbol', 'alt+j') || '';
     return [
       { label: 'Terminal: New terminal', keys: `${P}${Tk} n`, run: () => this.newTerminal() },
       { label: 'Terminal: Close terminal', keys: `${P}${Tk} x`, run: () => this.closeTerminal() },
@@ -2595,6 +2609,8 @@ export class App {
       { label: 'Terminal: Taller panel', keys: `${P}${Tk} +`, run: () => this.resizePanel(0.05) },
       { label: 'Terminal: Shorter panel', keys: `${P}${Tk} -`, run: () => this.resizePanel(-0.05) },
       { label: 'File: Open file by name', keys: `${P}${this.key('open')}`, run: () => this.quickOpen() },
+      { label: 'Go to a function or class in this file', keys: 'Alt+J', run: () => symbols.inFile(this) },
+      { label: 'Go to a function or class in the project', keys: goKey && `${bindingLabel(goKey)} Tab`, run: () => symbols.inProject(this) },
       { label: 'File: Save', keys: 'Ctrl+S', run: () => this.save() },
       { label: 'File: Format document', keys: 'Shift+Alt+F', run: () => (this.curDoc() ? this.format(this.curDoc()) : this.flash('no file open')) },
       { label: 'File: New file', keys: 'a (explorer)', run: () => this.explorerAdd() },

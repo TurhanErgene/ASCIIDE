@@ -1,7 +1,7 @@
 // A small Language Server Protocol client: the same completion and error
 // engines VS Code uses (pyright or pylsp for Python, and others), spoken to
 // over stdin/stdout. Only what Asciide uses: completions, diagnostics, definitions,
-// references and renames.
+// references, renames and the names in a file.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -165,6 +165,7 @@ export class LspClient {
           publishDiagnostics: {},
           definition: {},
           references: {},
+          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
           rename: {},
           hover: { contentFormat: ['plaintext', 'markdown'] },
         },
@@ -290,6 +291,11 @@ export class LspClient {
       position: { line, character: utf16(doc.lines[line].slice(0, cx)) },
       newName,
     }, false, 30000);
+  }
+
+  // The functions, classes and so on in the document, as the server lists them.
+  symbols(doc) {
+    return this.request('textDocument/documentSymbol', { textDocument: { uri: uriOf(doc.file) } }, false, 20000);
   }
 
   // Where the symbol under the cursor is defined: { file, line, col } or null.

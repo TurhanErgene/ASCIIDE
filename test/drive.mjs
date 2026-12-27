@@ -748,6 +748,36 @@ const scenarios = {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   },
 
+  // Alt+J: the names in the open file (from pyright where it is installed),
+  // Tab for the whole project.
+  async symbols() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-symbols-'));
+    fs.writeFileSync(path.join(dir, 'pets.py'), `class Dog:\n    def bark(self):\n        loud = 1\n        return loud\n\n${'x = 1\n'.repeat(60)}def feed(pet):\n    pass\n`);
+    fs.writeFileSync(path.join(dir, 'shop.js'), 'const a = 1;\nfunction feedAll(pets) {\n}\n');
+    launch(['--no-server', path.join(dir, 'pets.py')], dir);
+    await until('started', (t) => /1:pets\.py/.test(t));
+    await sleep(3000);
+    await send('\x1bj', 1500);
+    snap('names in the file');
+    await until('lists the names in the file', (t) => t.includes('GO TO IN pets.py') && /class\s+Dog/.test(t) && /meth\s+bark/.test(t) && /fn\s+feed/.test(t) && !/\bloud\s+Dog/.test(t));
+    await type('feed', 300);
+    await send(keys.enter, 600);
+    const row = screen().findIndex((l) => l.includes('def feed(pet)'));
+    expect('Enter goes to the function', () => row > 0 && term.buffer.active.cursorY === row);
+    await send('\x0b', 200);
+    await send('j', 400);
+    await type('feed', 200);
+    await send('\t', 600);
+    await until('Tab lists the whole project', (t) => t.includes('GO TO IN THE PROJECT') && t.includes('shop.js:2') && t.includes('pets.py:66') && t.includes('2 names'));
+    snap('names in the project');
+    await type('a', 300);
+    await send(keys.enter, 800);
+    await until('opens the other file', (t) => /2:shop\.js/.test(t) && t.includes('function feedAll'));
+    await send(keys.altQ, 300);
+    await send('y', 1000);
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  },
+
   // The git view against a server in a folder: branch, commit, push, stash.
   async gitops() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-gitview-'));
