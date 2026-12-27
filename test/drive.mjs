@@ -479,9 +479,10 @@ const scenarios = {
     await type('practise', 300);
     await send(keys.enter, 4000);
     expect('it can be played again', (t) => t.includes('PRACTISE THE KEYS'));
-    await send(keys.esc, 2500);
-    await send(keys.esc, 1500);
-    expect('Esc leaves the start screen', () => exited && exited.exitCode === 0);
+    await send(keys.esc, 500);
+    await until('and left again', (t) => t.includes('THIS FOLDER'));
+    await send(keys.esc, 500);
+    await until('Esc leaves the start screen', () => exited && exited.exitCode === 0);
   },
 
   async start() {
