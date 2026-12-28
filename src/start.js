@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { wordStart } from './lineinput.js';
 import os from 'node:os';
 import path from 'node:path';
 import { loadConfig } from './config.js';
@@ -256,7 +257,7 @@ export class StartScreen {
     else if (k.name === 'down' || k.name === 'tab') this.sel = (this.sel + 1) % n;
     else if (k.name === 'home' || k.name === 'pageup') this.sel = 0;
     else if (k.name === 'end' || k.name === 'pagedown') this.sel = n - 1;
-    else if (k.name === 'backspace') this.type([...this.q].slice(0, -1).join(''));
+    else if (k.name === 'backspace') this.type(k.ctrl ? this.q.slice(0, wordStart(this.q, this.q.length)) : [...this.q].slice(0, -1).join(''));
     else if (k.ctrl && k.name === 'u') this.type('');
     else if (k.name === 'delete' || (k.ctrl && !k.alt && k.name === 'x')) {
       const it = this.items[this.sel];

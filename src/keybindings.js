@@ -57,8 +57,8 @@ export const COMMANDS = {
   'editor.selectAllMatches': { label: 'Select every match of the word', when: 'editor' },
   'editor.selectUp': { label: 'Select 5 lines up', when: 'editor' },
   'editor.selectDown': { label: 'Select 5 lines down', when: 'editor' },
-  'editor.jumpUp': { label: 'Move 20 lines up ("jumpLines" in the settings)', when: 'editor' },
-  'editor.jumpDown': { label: 'Move 20 lines down', when: 'editor' },
+  'editor.jumpUp': { label: 'Go 20 lines up ("jumpLines" in the settings)', when: 'editor' },
+  'editor.jumpDown': { label: 'Go 20 lines down', when: 'editor' },
   'editor.jumpSelectUp': { label: 'Select 20 lines up', when: 'editor' },
   'editor.jumpSelectDown': { label: 'Select 20 lines down', when: 'editor' },
   'editor.wordLeft': { label: 'Move one word left', when: 'editor' },
@@ -100,9 +100,9 @@ export const DEFAULT_BINDINGS = {
   'alt+right': ['focus.right'],
   'alt+up': ['editor.moveLineUp', 'focus.up'],
   'alt+down': ['editor.moveLineDown', 'focus.down'],
-  // For Apple's Terminal, which sends Alt+Up as Up and drops Alt+PgUp.
-  'ctrl+k up': ['editor.moveLineUp'],
-  'ctrl+k down': ['editor.moveLineDown'],
+  'ctrl+k up': ['editor.jumpUp'],
+  'ctrl+k down': ['editor.jumpDown'],
+  // For Apple's Terminal, which drops Alt+PgUp.
   'ctrl+k pageup': ['editor.jumpUp'],
   'ctrl+k pagedown': ['editor.jumpDown'],
   'alt+shift+up': ['editor.copyLineUp'],
@@ -179,6 +179,12 @@ export const DEFAULT_BINDINGS = {
   'ctrl+space': ['editor.complete'],
 };
 for (let i = 1; i <= 9; i++) DEFAULT_BINDINGS[`alt+${i}`] = [`window.goto${i}`];
+
+// On a Mac: Apple's Terminal sends Alt+Up as Up, so moving a line needs these.
+export const MAC_KEYS = {
+  'ctrl+k up': ['editor.moveLineUp'],
+  'ctrl+k down': ['editor.moveLineDown'],
+};
 
 // What "macStyle" in the settings changes, on a Mac.
 export const MAC_STYLE = {
@@ -266,6 +272,7 @@ const unshifted = (k) => k.ctrl && k.legacy && !k.shift;
 export function lookup(map, k) {
   const id = keyId(k);
   if (map.has(id)) return map.get(id);
+  if (k.sign) return map.get(keyId({ ...k, name: k.sign, shift: false })) || null;
   if (unshifted(k)) return map.get(id.replace('ctrl+', 'ctrl+shift+')) || null;
   return null;
 }

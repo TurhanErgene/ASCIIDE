@@ -175,6 +175,15 @@ export function tab(app, d, back) {
   return true;
 }
 
+// The ones that begin with the word being typed, for the list under it.
+export function starting(app, d, start, prefix) {
+  if (!prefix || d.snippet) return [];
+  const mine = own(app, d);
+  const all = d.line().trim() === prefix ? { ...known(d), ...mine } : mine;
+  return Object.keys(all).filter((n) => n.startsWith(prefix)).sort((a, b) => a.length - b.length)
+    .map((n) => ({ label: n, kind: 'snip', from: preview(all[n]), run: () => insert(app, d, all[n], start) }));
+}
+
 export function end(d) {
   const had = !!d.snippet;
   d.snippet = null;
@@ -182,12 +191,14 @@ export function end(d) {
   return had;
 }
 
+const preview = (t) => fill(parse(t), new Proxy({}, { get: (_, n) => parse(t).find((p) => String(p.n) === n)?.text || '' })).text.split('\n')[0].slice(0, 44);
+
 // All of them for this file, to pick one.
 export function list(app, d) {
   const all = { ...known(d), ...own(app, d) };
   const items = Object.entries(all).map(([name, t]) => ({
     label: name,
-    keys: fill(parse(t), new Proxy({}, { get: (_, n) => parse(t).find((p) => String(p.n) === n)?.text || '' })).text.split('\n')[0].slice(0, 44),
+    keys: preview(t),
     run: () => insert(app, d, t, d.cx),
   }));
   if (!items.length) return app.flash('no snippets for this kind of file: "snippets" in the settings adds some');

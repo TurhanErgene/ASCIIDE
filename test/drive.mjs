@@ -34,7 +34,7 @@ function launch(args, cwd = root) {
     env: { ...process.env, TERM: 'xterm-256color', TERM_PROGRAM: 'drive' },
     // The console built into Windows drops the code that resets the cursor
     // colour; the newer one, as in Windows Terminal, passes it on.
-    useConptyDll: scenarioName === 'themes',
+    useConptyDll: ['themes', 'winkeys'].includes(scenarioName),
   });
   const t = term;
   t.parser.registerOscHandler(12, (c) => ((cursorColor = c), true));
@@ -50,7 +50,7 @@ const SESSION = `e2e-${process.pid}`;
 // Settings and recent files of its own: the run must not touch the user's.
 process.env.ASCIIDE_CONFIG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-e2e-')), 'config.json');
 process.env.ASCIIDE_UPDATE_URL ??= 'http://127.0.0.1:9/'; // nobody there: no real update checks
-if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'learn', 'debug'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
+if (!['persist', 'restart', 'start', 'definition', 'refs', 'gitops', 'run', 'claude', 'rebind', 'recover', 'replace', 'conflicts', 'learn', 'debug', 'winkeys'].includes(scenarioName)) launch(['--no-server', process.env.ASCIIDE_DIR || root]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const keys = {
@@ -362,9 +362,9 @@ const scenarios = {
     await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
     await send('\x1bg', 800);
     await until('conflicts have their own list', (t) => t.includes('CONFLICTS (1)') && t.includes('Enter solve'));
-    await send(keys.enter, 800);
+    await send(keys.enter, 100);
+    await until('it asks about the first one', (t) => t.includes('Conflict 1 of 2: keep   m mine (HEAD)   t theirs (side)'));
     snap('a conflict');
-    expect('it asks about the first one', (t) => t.includes('Conflict 1 of 2: keep   m mine (HEAD)   t theirs (side)'));
     await send('m', 400);
     await send('b', 400);
     await until('both are solved', (t) => t.includes('No conflicts left in menu.txt') && !t.includes('<<<<<<<'));
@@ -893,6 +893,40 @@ const scenarios = {
   },
 
   // A snippet, folding, and a program that stops at a breakpoint.
+  // Editing keys as key presses, the way Windows Terminal hands them over; on
+  // other systems as what a terminal with exact keys sends.
+  async winkeys() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide-winkeys-'));
+    const file = path.join(dir, 'a.py');
+    fs.writeFileSync(file, Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join('\n'));
+    process.env.ASCIIDE_NO_LSP = '1'; // its marks would change what the rows look like
+    const win = process.platform === 'win32';
+    const press = (vk, sc, uc, mods, other) => send(win ? [1, 0].map((down) => `\x1b[${vk};${sc};${uc};${down};${mods};1_`).join('') : other, 250);
+    launch(['--no-server', dir], dir);
+    await until('started', (t) => t.includes('ASCIIDE') && /\[1:/.test(t));
+    await sleep(2500); // the console switches to exact keys a moment later
+    await send('\x1bo', 400);
+    await type('a.py', 200);
+    await send(keys.enter, 500);
+    await until('the file is open', (t) => /1 \| row 1\b/.test(t));
+    await press(75, 37, 11, 8, '\x0b'); // Ctrl+K
+    await until('Ctrl+K says what Up and Down do', (t) => /Up\S* go 20 lines up/i.test(t));
+    await press(40, 80, 0, 256, keys.down);
+    await until('Ctrl+K Down goes 20 lines', (t) => /\b21:1\b|Ln 21\b|line 21\b/i.test(t));
+    await press(35, 79, 0, 256, keys.end);
+    await press(8, 14, 127, 8, '\x1b[127;5u'); // Ctrl+Backspace
+    await until('Ctrl+Backspace deletes the word', (t) => /21 \| row\s*(\||$)/m.test(t));
+    await press(38, 72, 0, 256 + 8 + 16, '\x1b[1;6A'); // Ctrl+Shift+Up
+    await press(46, 83, 0, 256, '\x1b[3~');
+    await until('Ctrl+Shift+Up selects 5 lines', (t) => /16 \| row\s*(\||$)/m.test(t) && /17 \| row 22\b/.test(t));
+    await press(13, 28, 10, 8, '\x1b[13;5u'); // Ctrl+Enter
+    await type('for', 400);
+    snap('for');
+    await until('the list offers the snippet', (t) => /for {2}for item in items:.*snip/.test(t));
+    await send('\t', 400);
+    await until('Tab writes it', (t) => /17 \| for item in items:/.test(t));
+  },
+
   async debug() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'asciide debug '));
     fs.writeFileSync(path.join(dir, 'app.js'), 'function twice(n) {\n  const m = n * 2;\n  return m;\n}\n\nconsole.log(twice(21));\n');

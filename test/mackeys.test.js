@@ -169,7 +169,7 @@ test('keys are called what a Mac calls them, and only there', () => {
   const { app } = makeApp(true);
   const keysOf = (what) => app.commands().find((c) => c.label.startsWith(what)).keys;
   assert.equal(keysOf('View: Explorer'), 'Alt+E');
-  assert.equal(keysOf('Edit: Move 20 lines down'), 'fn+Alt+Down');
+  assert.equal(keysOf('Edit: Go 20 lines down'), 'fn+Alt+Down');
   app.openHelp();
   const help = app.curDoc().lines.join('\n');
   assert.match(help, /fn\+Alt\+Up\/Down 20 lines/);
@@ -177,7 +177,7 @@ test('keys are called what a Mac calls them, and only there', () => {
   assert.match(help, /rename {2,}d {2,}delete \(asks first\)/);
   app.mac = false;
   assert.equal(keysOf('View: Explorer'), 'Alt+E');
-  assert.equal(keysOf('Edit: Move 20 lines up'), 'Alt+PgUp');
+  assert.equal(keysOf('Edit: Go 20 lines up'), 'Alt+PgUp');
 });
 
 test('"Option+M" in the settings is Alt+M', () => assert.equal(normalizeKey('Option+Shift+M'), 'alt+shift+m'));
@@ -196,10 +196,10 @@ test('F1 finds the ways to move by lines', () => {
   const { app } = makeApp(false);
   app.openFile(path.resolve('src/app.js'));
   const run = (what) => app.commands().find((c) => c.label.startsWith(what)).run();
-  run('Edit: Move 20 lines down');
+  run('Edit: Go 20 lines down');
   assert.equal(app.curDoc().cy, 20);
   assert.equal(app.focus, 'editor');
-  run('Edit: Move 20 lines up');
+  run('Edit: Go 20 lines up');
   assert.equal(app.curDoc().cy, 0);
   run('Edit: Go to line');
   assert.equal(app.textIn.label, 'go to line');
@@ -210,8 +210,9 @@ test('Apple\'s Terminal: only keys that get through are shown, and they work', (
   const shown = (what) => app.commands().find((c) => c.label.startsWith(what)).keys;
   assert.equal(shown('Edit: Move the line up'), 'Alt+Up');
   app.macApp = 'Apple_Terminal';
+  app.applyKeys();
   assert.equal(shown('Edit: Move the line up'), 'Ctrl+K Up');
-  assert.equal(shown('Edit: Move 20 lines down'), 'Ctrl+K fn+Down');
+  assert.equal(shown('Edit: Go 20 lines down'), 'Ctrl+K fn+Down');
   assert.match(app.focusHints('Alt+', (w) => w), /next/);
   assert.doesNotMatch(app.focusHints('Alt+', (w) => w), /switch/);
   app.openFile(path.resolve('src/app.js'));

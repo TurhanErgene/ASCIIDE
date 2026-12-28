@@ -348,7 +348,7 @@ export function ensureConfigFile(file = configPath()) {
 
 // Where the value of a top-level key stands in the text: `found` is
 // [start, end], or null. Throws when the text is not valid to begin with.
-function locate(text, key) {
+export function locate(text, key) {
   parseJsonc(text);
   const clean = stripJsonc(text);
   const open = clean.indexOf('{');

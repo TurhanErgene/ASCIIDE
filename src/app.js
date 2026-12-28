@@ -36,10 +36,11 @@ import * as replace from './replace.js';
 import { pbcopy, usesPbcopy } from './pasteboard.js';
 import { DIFF_LANG } from './highlight.js';
 import * as keys from './keys.js';
-import { COMMANDS, DEFAULT_BINDINGS, MAC_STYLE, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
+import { COMMANDS, DEFAULT_BINDINGS, MAC_KEYS, MAC_STYLE, buildBindings, keyLabel as bindingLabel, lookup, lookupSecond, normalizeKey, pairsFrom, startsPair } from './keybindings.js';
 import { Completion, keywordsFor, prefixAt, rank, wordsOf } from './complete.js';
 import { DEFAULT_SERVERS, HOW_TO, LspClient, fileOf, findDefinition, findExecutable, kindName, languageId, uriOf } from './lsp.js';
 import * as snippets from './snippets.js';
+import * as wtkeys from './wtkeys.js';
 import * as install from './install.js';
 import { fileKey, listFiles, forgetFiles, gitBranch, sameFile, setSkipped } from './files.js';
 import { strWidth, truncate } from './width.js';
@@ -282,6 +283,8 @@ Editor windows
   Ctrl+S save    Ctrl+Z undo    Ctrl+Y redo    Tab / Shift+Tab indent
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
   Ctrl+Shift+Up/Down select 5 lines at a time    Shift+PgUp/PgDn a page
+  (Windows Terminal keeps Ctrl+Shift+Up/Down: F1 > "Keys that Windows Terminal keeps")
+  Ctrl+Backspace / Ctrl+Delete a word    Ctrl+Enter a new line below, + Shift above
   Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
   Ctrl+R replace: y / n for each match, a for all the rest. With several lines
   selected, only in them. Alt+C in find and replace: capitals always count
@@ -1462,7 +1465,8 @@ export class App {
         .sort((a, b) => (a.it.sortText ?? a.it.label).localeCompare(b.it.sortText ?? b.it.label))
         .slice(0, 200)
         .map(({ it, insert }) => ({ label: it.label, insert: insert.replace(/\$\{?\d+(:[^}]*)?\}?/g, ''), kind: kindName(it.kind), from: it.additionalTextEdits?.length ? it.labelDetails?.description || it.detail : '', edits: it.additionalTextEdits }));
-      c.setItems([...mine, ...local]);
+      const snip = local.filter((it) => it.run);
+      c.setItems([...snip, ...mine, ...local.filter((it) => !it.run)]);
       if (!c.items.length) this.comp = null;
       this.requestRender();
     }, () => {
@@ -1602,6 +1606,7 @@ export class App {
       const it = c.selected;
       this.comp = null;
       if (!it) return false; // empty list: the key does its usual job
+      if (it.run) return it.run(), true;
       d.anchor = { cy: d.cy, cx: c.start };
       d.insertText(it.insert ?? it.label);
       if (it.edits?.length) this.flash(fixes.alongside(this, d, it.edits) ? `imported from ${it.from}` : `! not imported from ${it.from}: that would go below this line`);
@@ -1620,7 +1625,7 @@ export class App {
     const c = new Completion(d, d.cy, start, prefix);
     const words = wordsOf(this.wins.filter((w) => w && (w === d || !w.readOnly))); // not the help or a diff
     for (const w of keywordsFor(d.lang)) if (!words.has(w)) words.set(w, 1);
-    const local = prefix ? rank(prefix, words).slice(0, 200) : [];
+    const local = [...snippets.starting(this, d, start, prefix), ...(prefix ? rank(prefix, words).slice(0, 200) : [])];
     c.setItems(local);
     this.comp = c;
     const pending = this.lspComplete?.(d, c, local);
@@ -1998,7 +2003,7 @@ export class App {
 
   applyKeys() {
     this.prefix = Object.fromEntries(Object.entries(this.cfg.keys).map(([what, l]) => [l, what]));
-    const kb = buildBindings(this.cfg.keybindings, this.mac && this.cfg.macStyle ? MAC_STYLE : null);
+    const kb = buildBindings(this.cfg.keybindings, this.mac ? { ...MAC_KEYS, ...(this.cfg.macStyle && MAC_STYLE) } : null);
     this.bindings = kb.map;
     // Asciide's own Alt+J gives way to a letter chosen in "keys".
     if (this.prefix.j && !Object.keys(this.cfg.keybindings || {}).some((s) => normalizeKey(s) === 'alt+j')) {
@@ -2740,8 +2745,8 @@ export class App {
       { label: 'Search: Next result', keys: 'F4', run: () => this.stepResult(1) },
       { label: 'Search: Previous result', keys: 'Shift+F4', run: () => this.stepResult(-1) },
       { label: 'Edit: Go to line, or +50 / -50 lines from here', keys: 'Ctrl+G', run: () => (this.curDoc() ? this.gotoLineBar() : this.flash('no file open')) },
-      { label: `Edit: Move ${this.cfg.jumpLines} lines down`, keys: 'Alt+PgDn', run: () => this.jumpLines(1) },
-      { label: `Edit: Move ${this.cfg.jumpLines} lines up`, keys: 'Alt+PgUp', run: () => this.jumpLines(-1) },
+      { label: `Edit: Go ${this.cfg.jumpLines} lines down`, keys: 'Alt+PgDn', run: () => this.jumpLines(1) },
+      { label: `Edit: Go ${this.cfg.jumpLines} lines up`, keys: 'Alt+PgUp', run: () => this.jumpLines(-1) },
       { label: 'Edit: Move the line up', keys: 'Alt+Up', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineUp')) : this.flash('no file open')) },
       { label: 'Edit: Move the line down', keys: 'Alt+Down', run: () => (this.curDoc() ? (this.focusEditor(), this.runCommand('editor.moveLineDown')) : this.flash('no file open')) },
       { label: 'Edit: Fold the block here, or open it', keys: 'Ctrl+K L', run: () => this.inEditor('editor.fold') },
@@ -2750,6 +2755,7 @@ export class App {
       { label: 'Edit: Select all', keys: this.mac && this.cfg.macStyle ? 'Alt+A' : 'Ctrl+A', run: () => this.inEditor('editor.selectAll') },
       ...(this.mac ? [{ label: `Settings: Mac style for moving in text (now ${this.cfg.macStyle ? 'on' : 'off'})`, keys: '', run: () => this.setMacStyle(!this.cfg.macStyle) }] : []),
       { label: 'Edit: Insert a snippet', keys: 'its word, Tab', run: () => (this.curDoc() ? (this.focusEditor(), snippets.list(this, this.curDoc())) : this.flash('no file open')) },
+      ...(wtkeys.inWindowsTerminal() ? [{ label: 'Settings: Keys that Windows Terminal keeps (Ctrl+Shift+Up / Down)', keys: '', run: () => wtkeys.offer(this) }] : []),
       { label: 'Settings: Install a language server (errors, hints)', keys: '', run: () => install.list(this) },
       { label: 'Edit: Find every use of the word', keys: 'Shift+Alt+F12', run: () => refs.find(this, this.curDoc()) },
       { label: 'Edit: Rename the word everywhere', keys: 'F2', run: () => refs.rename(this, this.curDoc()) },
@@ -3094,7 +3100,7 @@ export class App {
       const c = cmds.find((x) => this.bindingApplies(COMMANDS[x].when));
       if (c && !(keys.get(c)?.length <= key.length)) keys.set(c, key);
     }
-    const list = [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase()}`);
+    const list = [...keys].map(([c, key]) => `${K(bindingLabel(key))} ${COMMANDS[c].label.toLowerCase().replace(/^go 20\b/, `go ${this.cfg.jumpLines}`)}`);
     const letters = this.afterCtrlK(first).map((w) => this.key(w)).join(' ');
     if (letters) list[process.platform === 'darwin' ? 'unshift' : 'push'](`${K(letters)} as with Alt`);
     return list.join('   ') + `   ${K('esc')} cancel`;

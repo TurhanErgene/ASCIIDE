@@ -33,7 +33,7 @@ const ENTER = '\r';
 const PLAY = {
   explorer: ['\x1be'], back: ['\x1be'], terminal: ['\x1bt', '1'], open: ['\x1bo', ...'palm', ENTER], window: ['\x1bw', '1'],
   line: ['\x07', ...'40', ENTER], far: ['\x07', ...'+50', ENTER], jump: ['\x1b[6;3~'], find: ['\x06', ...'gold'],
-  move: ['\x0b', '\x1b[A'], delete: ['\x0b', '\x0b'], undo: ['\x1a'], every: ['\x04', '\x04', '\x04', ...'dog'], save: ['\x13'],
+  move: ['\x1b[1;3A'], delete: ['\x0b', '\x0b'], undo: ['\x1a'], every: ['\x04', '\x04', '\x04', ...'dog'], save: ['\x13'],
   search: ['\x1bf', ...'treasure chest', ENTER], newfile: ['a', ...'hello.txt', ENTER], newterm: ['\x1bt', 'n'], split: ['\x1bt', 's'],
   closeterm: ['\x1bt', 'x'], hide: ['\x1bt', 'h'], palette: ['\x1bOP'],
 };
@@ -85,6 +85,7 @@ test('the tasks name the keys as set, and as a Mac calls them', () => {
   assert.equal(g.coach.how(TASKS.find((t) => t.id === 'move')), 'Ctrl+Y');
   g.app.applyConfig({ cfg: { ...g.app.cfg, keybindings: {} } });
   g.app.macApp = 'Apple_Terminal';
+  g.app.applyKeys();
   assert.equal(g.coach.how(TASKS.find((t) => t.id === 'move')), 'Ctrl+K Up');
 });
 

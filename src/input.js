@@ -34,7 +34,7 @@ const SS3 = { A: 'up', B: 'down', C: 'right', D: 'left', H: 'home', F: 'end', P:
 const CODEPOINT_NAMES = { 8: 'backspace', 9: 'tab', 13: 'enter', 27: 'escape', 32: 'space', 127: 'backspace' };
 
 // A key reported as a code point + modifier mask (kitty / modifyOtherKeys).
-function fromCodepoint(cp, modValue, raw) {
+function fromCodepoint(cp, modValue, raw, shifted) {
   const m = mods(modValue);
   let name;
   let ch;
@@ -46,6 +46,9 @@ function fromCodepoint(cp, modValue, raw) {
     if (m.shift && ch !== ch.toUpperCase()) ch = ch.toUpperCase();
   }
   const k = key(name, { ...m, raw, enhanced: true });
+  // The sign Shift makes of it, which depends on the keyboard: "/" is Shift+7
+  // on a Swedish one, so Ctrl+/ arrives as Ctrl+Shift+7.
+  if (m.shift && shifted > 32 && !/\p{L}/u.test(String.fromCodePoint(shifted))) k.sign = String.fromCodePoint(shifted);
   if (!m.ctrl && !m.alt) {
     if (ch) k.ch = ch;
     else if (name === 'space') k.ch = ' ';
@@ -65,7 +68,7 @@ function decodeCSI(params, fin, raw) {
     const v = parseInt(parts[i]?.[0], 10);
     return Number.isNaN(v) ? d : v;
   };
-  if (fin === 'u') return fromCodepoint(num(0, 0), num(1, 1), raw);
+  if (fin === 'u') return fromCodepoint(num(0, 0), num(1, 1), raw, parseInt(parts[0][1], 10) || 0);
   if (fin === '~') {
     const code = num(0, 0);
     if (code === 27) return fromCodepoint(num(2, 0), num(1, 1), raw); // modifyOtherKeys
@@ -159,6 +162,9 @@ export function parseOne(s, force = false) {
 
 // Streaming parser: feed it terminal input, it calls onKey for each key.
 export function createInputParser(onKey, { escTimeout = 40, pasteTimeout = 2000 } = {}) {
+  // Backspace is 0x7f in most terminals and 0x08 in some. Where it is 0x7f,
+  // 0x08 is Ctrl+Backspace.
+  let is7f = false;
   let buf = '';
   let timer = null;
   function drain(force) {
@@ -173,6 +179,10 @@ export function createInputParser(onKey, { escTimeout = 40, pasteTimeout = 2000 
         return;
       }
       buf = buf.slice(r.len);
+      if (r.key.name === 'backspace' && !r.key.enhanced) {
+        if (r.key.raw.endsWith('\x7f')) is7f = true;
+        else if (is7f) r.key.ctrl = true;
+      }
       onKey(r.key);
     }
   }
@@ -221,7 +231,7 @@ function legacyBytes(k) {
 
 // The same key in the kitty form (CSI code ; modifiers u).
 function kittyBytes(k) {
-  if (k.raw.endsWith('u')) return k.raw;
+  if (k.raw.endsWith('u')) return k.raw.replace(/^(\x1b\[\d+):[\d:]*/, '$1'); // without the other layouts' codes
   const [, m, cp] = k.raw.slice(2, -1).split(';'); // modifyOtherKeys: 27 ; m ; code
   return `\x1b[${cp};${m}u`;
 }
@@ -231,7 +241,7 @@ function kittyBytes(k) {
 export function encodeForPty(k, { appCursor = false, kitty = false } = {}) {
   if (k.enhanced) return kitty ? kittyBytes(k) : legacyBytes(k);
   if (appCursor && !k.ctrl && !k.alt && !k.shift && /^\x1b\[[ABCDHF]$/.test(k.raw)) return '\x1bO' + k.raw[2];
-  if (k.name === 'backspace' && !k.alt && process.platform === 'win32') return '\x7f';
+  if (k.name === 'backspace' && !k.alt && process.platform === 'win32') return k.ctrl ? '\x08' : '\x7f';
   return k.raw;
 }
 

@@ -102,6 +102,10 @@ itself says `fn+Up` / `fn+Down` for `PgUp` / `PgDn`. Apple's Terminal does not p
 on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up` /
 `Down` moves the line, and `Ctrl+K` then `PgUp` / `PgDn` moves 20 lines.
 
+Windows Terminal keeps `Ctrl+Shift+Up` / `Down` / `Home` / `End` / `K` for itself.
+`F1`, then *Settings: Keys that Windows Terminal keeps* changes its settings, after a
+yes, so that they reach Asciide.
+
 | Key | Does |
 | --- | --- |
 | `Alt+T` then `1`-`9` | go to a terminal (an empty number starts a new shell) |
@@ -127,8 +131,9 @@ on `Alt+Up` / `Down` or page keys with `Alt` or `Ctrl`; there, `Ctrl+K` then `Up
 
 **Editor:** `Ctrl+S` save, `Ctrl+Z` / `Ctrl+Y` undo and redo, `Ctrl+C` / `X` /
 `V` copy, cut and paste, `Ctrl+F` find, `Ctrl+R` replace, `Ctrl+G` go to line (`+50` or `-50` moves that
-far), `Alt+PgUp` / `PgDn` move 20 lines (`"jumpLines"` in the settings; with `Shift`
-they select), `Alt+Up` / `Down`
+far), `Alt+PgUp` / `PgDn` or `Ctrl+K` then `Up` / `Down` go 20 lines (`"jumpLines"` in the
+settings; `Alt+Shift+PgUp` / `PgDn` select them), `Ctrl+Backspace` / `Ctrl+Delete` delete a
+word, `Ctrl+Enter` opens a line below and `Ctrl+Shift+Enter` above, `Alt+Up` / `Down`
 move lines, `Alt+Shift+Up` / `Down` copy lines, `Ctrl+Shift+K` delete line,
 `Ctrl+/` comment or uncomment, `Ctrl+K` `Ctrl+C` comment and `Ctrl+K` `Ctrl+U`
 uncomment the selected lines (plain `C` and `U` work too), `Ctrl+D` select the
@@ -250,7 +255,7 @@ for Python, JavaScript and TypeScript:
 ### Snippets
 
 Type `for`, `if`, `def`, `function` or the like on a line of its own and press
-`Tab` for the whole block. `Tab` then goes to the next place to fill in,
+`Tab` for the whole block; the list under the word shows it too, marked `snip`. `Tab` then goes to the next place to fill in,
 `Shift+Tab` back, and `Esc` ends it. `F1`, then *Edit: Insert a snippet* lists them.
 
 Your own go in the settings, by file extension, or `"*"` for every file. `$1` and

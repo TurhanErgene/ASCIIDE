@@ -1,5 +1,5 @@
 import { Palette } from './palette.js';
-import { COMMANDS, DEFAULT_BINDINGS, keyId, keyLabel, normalizeKey, pairsFrom } from './keybindings.js';
+import { COMMANDS, DEFAULT_BINDINGS, MAC_KEYS, keyId, keyLabel, normalizeKey, pairsFrom } from './keybindings.js';
 import { setIn, setValue } from './config.js';
 
 // Changing the keys without writing JSON: a list of every command with its
@@ -87,7 +87,7 @@ function capture(app, cmd) {
   let got = null; // the key id so far
   let why = null; // why it cannot be used as it is
   const text = () => {
-    if (!got) return `${label}: press the new key   ${app.mac ? 'x' : 'Del'} no key   ${sameKeys(now, original(cmd)) ? '' : 'Backspace the original   '}Esc cancel`;
+    if (!got) return `${label}: press the new key   ${app.mac ? 'x' : 'Del'} no key   ${sameKeys(now, original(app, cmd)) ? '' : 'Backspace the original   '}Esc cancel`;
     if (why) return `${keyLabel(got)} ${why}   Backspace another   Esc cancel`;
     const lost = losers(app.bindings, cmd, got).map((c) => COMMANDS[c].label);
     if (!lost.length && !app.bindings.has(got) && BUILT_IN[got] && !got.includes(' ')) lost.push(BUILT_IN[got]);
@@ -105,7 +105,7 @@ function capture(app, cmd) {
     const plain = !k.ctrl && !k.alt && !k.shift;
     if (plain && k.name === 'escape') return open(app, cmd), true;
     if (plain && k.name === 'backspace') {
-      if (!got) return done(original(cmd), `${label}: ${original(cmd).map(keyLabel).join(', ') || 'no key'}, as at first`);
+      if (!got) return done(original(app, cmd), `${label}: ${original(app, cmd).map(keyLabel).join(', ') || 'no key'}, as at first`);
       got = why = null;
       return show(), false;
     }
@@ -124,7 +124,7 @@ function capture(app, cmd) {
   });
 }
 
-const original = (cmd) => keysOf(DEFAULTS, cmd);
+const original = (app, cmd) => keysOf(app.mac ? new Map([...DEFAULTS, ...Object.entries(MAC_KEYS)]) : DEFAULTS, cmd);
 const sameKeys = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
 // Why a first key cannot be used alone, or null.

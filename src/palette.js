@@ -1,4 +1,5 @@
 import { T } from './theme.js';
+import { wordStart } from './lineinput.js';
 import { strWidth, truncate } from './width.js';
 
 // Overlay picker used for the command palette and quick-open.
@@ -113,7 +114,7 @@ export class Palette {
       case 'pagedown': this.sel = Math.min(n - 1, this.sel + 10); return null;
       case 'tab': return void this.onTab?.(this.q) ?? null;
       case 'backspace':
-        this.q = [...this.q].slice(0, -1).join('');
+        this.q = k.ctrl || k.alt ? this.q.slice(0, wordStart(this.q, this.q.length)) : [...this.q].slice(0, -1).join('');
         this.filter();
         return null;
     }

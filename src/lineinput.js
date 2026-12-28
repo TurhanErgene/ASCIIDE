@@ -1,5 +1,9 @@
 import { strWidth } from './width.js';
 
+// Where the word before / after a place in a text starts / ends.
+export const wordStart = (s, at) => s.slice(0, at).replace(/([\p{L}\p{N}_$]+|[^\p{L}\p{N}_$\s]+)?\s*$/u, '').length;
+export const wordEnd = (s, at) => at + /^\s*([\p{L}\p{N}_$]+|[^\p{L}\p{N}_$\s]+)?/u.exec(s.slice(at))[0].length;
+
 // A single-line text field (used in the status bar for names, search, ...).
 // handleKey returns 'submit', 'cancel', 'change' or null.
 export class LineInput {
@@ -20,8 +24,16 @@ export class LineInput {
     }
     if (k.name === 'enter' && !k.alt) return 'submit';
     if (k.name === 'escape') return 'cancel';
+    if ((k.ctrl || k.alt) && (k.name === 'backspace' || k.name === 'delete')) {
+      const [a, b] = k.name === 'delete' ? [this.pos, wordEnd(this.value, this.pos)] : [wordStart(this.value, this.pos), this.pos];
+      this.value = this.value.slice(0, a) + this.value.slice(b);
+      this.pos = a;
+      return a < b ? 'change' : null;
+    }
     if (k.alt) return null;
     if (k.ctrl) {
+      if (k.name === 'left') this.pos = wordStart(this.value, this.pos);
+      if (k.name === 'right') this.pos = wordEnd(this.value, this.pos);
       if (k.name === 'u') {
         this.value = '';
         this.pos = 0;

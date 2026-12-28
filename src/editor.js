@@ -510,6 +510,7 @@ export class Doc {
     else if (plain && k.name === 'enter') this.editAll('newline', () => this.newline());
     else if (plain && k.name === 'backspace') this.editAll('delete', () => this.backspace());
     else if (plain && k.name === 'delete') this.editAll('delete', () => this.del());
+    else if (k.name === 'backspace' || k.name === 'delete') this.editAll('delete', () => this.delWord(k.name === 'delete' ? 1 : -1));
     else if (plain && k.name === 'tab' && !k.shift) this.editAll('type', () => this.indent(false));
     else if (plain && k.ch) this.editAll('type', () => this.insertText(k.ch));
     else if (!k.alt && (['left', 'right', 'home', 'end'].includes(k.name) || (plain && (k.name === 'up' || k.name === 'down')))) this.moveAll(() => this.oneKey(k, pageH));
@@ -755,6 +756,33 @@ export class Doc {
     }
   }
 
+  // Ctrl+Backspace (-1) and Ctrl+Delete (1): the word beside the cursor.
+  delWord(dir) {
+    const edge = dir < 0 ? this.cx === 0 : this.cx >= this.line().length;
+    if (edge || this.selRange()) return dir < 0 ? this.backspace() : this.del();
+    if (!this.edit('delete')) return;
+    const l = this.line();
+    const from = this.cx;
+    if (dir < 0) this.wordLeft();
+    else this.wordRight();
+    const [a, b] = [Math.min(from, this.cx), Math.max(from, this.cx)];
+    this.lines[this.cy] = l.slice(0, a) + l.slice(b);
+    this.setX(a);
+  }
+
+  // Ctrl+Enter (1) and Ctrl+Shift+Enter (-1): a new line below or above.
+  openLine(dir) {
+    this.anchor = null;
+    if (dir > 0) {
+      this.setX(this.line().length);
+      return this.newline();
+    }
+    if (!this.edit('newline')) return;
+    const indent = this.line().match(/^[ \t]*/)[0];
+    this.lines.splice(this.cy, 0, indent);
+    this.setX(indent.length);
+  }
+
   del() {
     if (this.selRange()) {
       if (this.edit('delete')) this.dropSel();
@@ -916,9 +944,10 @@ export class Doc {
     const movement = MOVES.has(k.name) && !k.alt;
     if (movement) {
       if (k.shift) this.anchor ??= { cy: this.cy, cx: this.cx };
-      else this.anchor = null;
+      else if (k.ctrl || !['left', 'right'].includes(k.name) || !this.selRange()) this.anchor = null; // Left and Right go to its edge
     }
     if (k.name === 'paste') this.insertText(k.text);
+    else if ((k.ctrl || k.alt) && (k.name === 'backspace' || k.name === 'delete')) this.delWord(k.name === 'delete' ? 1 : -1);
     else if (k.ctrl && !k.alt) {
       switch (k.name) {
         case 's':
@@ -928,7 +957,8 @@ export class Doc {
             msg = `! ${e.message}`;
           }
           break;
-        case 'z': if (!this.swap(this.undoStack, this.redoStack)) msg = 'nothing to undo'; break;
+        case 'enter': this.openLine(k.shift ? -1 : 1); break;
+        case 'z': if (k.shift) { if (!this.swap(this.redoStack, this.undoStack)) msg = 'nothing to redo'; } else if (!this.swap(this.undoStack, this.redoStack)) msg = 'nothing to undo'; break;
         case 'y': if (!this.swap(this.redoStack, this.undoStack)) msg = 'nothing to redo'; break;
         case 'a': this.selectAll(); break;
         case 'left': this.wordLeft(); break;
