@@ -24,6 +24,22 @@ const real = (p) => {
     return path.resolve(p);
   }
 };
+// A folder can have a second name, such as RUNNER~1 or a link, and Node may go
+// by that one: the names a program of this project can know the file by.
+const namesOf = (app, root) => (file) => {
+  const opened = app.breaks.get(fileKey(file))?.file || [...app.breaks.values()].find((b) => fileKey(real(b.file)) === fileKey(file))?.file;
+  const rel = path.relative(root, file);
+  const inside = !rel.startsWith('..') && !path.isAbsolute(rel);
+  const all = [file, opened, inside && path.join(app.cwd, rel)].filter(Boolean);
+  for (const f of [...all]) {
+    try {
+      all.push(fs.realpathSync(f));
+    } catch {
+      /* not there */
+    }
+  }
+  return [...new Set(all)];
+};
 const say = (app, s) => app.names(s);
 export const paused = (app) => app.dbg?.stop || null;
 
@@ -142,7 +158,7 @@ function meet(app, dbg, Conn, text) {
       dbg.conns.delete(conn);
       gone(app, dbg, conn);
     },
-  }, mine);
+  }, mine, namesOf(app, dbg.root));
   dbg.conns.add(conn);
   if (Conn === PyConn) conn.breaks(files);
   Promise.resolve(conn.start(files)).catch((e) => app.dbg === dbg && app.flash(`! the debugger: ${e.message}`));

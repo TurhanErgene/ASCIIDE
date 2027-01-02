@@ -127,16 +127,20 @@ export function describe(v) {
   return `${name}{${p.properties.map((x) => `${x.name}: ${small(x)}`).join(', ')}${more}}`;
 }
 
-// Matches the file however Node writes it: as a URL or as a path.
-export function urlRegex(file) {
+// Matches the file however Node writes it: as a URL or as a path, and by each
+// of these names for it.
+export function urlRegex(...files) {
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[a-z]/gi, (c) => (process.platform === 'win32' ? `[${c.toLowerCase()}${c.toUpperCase()}]` : c));
-  return `^(?:${esc(pathToFileURL(file).href)}|${esc(file)})(?:\\?.*)?$`;
+  // Newer versions of Node write "~" in a URL as %7E.
+  const all = files.flatMap((f) => [pathToFileURL(f).href, pathToFileURL(f).href.replaceAll('~', '%7E'), pathToFileURL(f).href.replaceAll('%7E', '~'), f]);
+  return `^(?:${[...new Set(all)].map(esc).join('|')})(?:\\?.*)?$`;
 }
 
 export class NodeConn {
-  constructor(text, on, isMine) {
+  constructor(text, on, isMine, namesOf = (f) => [f]) {
     this.on = on;
     this.isMine = isMine;
+    this.namesOf = namesOf;
     this.asker = new Asker();
     this.set = [];
     this.urls = new Map(); // a frame only has the number of its script
@@ -186,7 +190,7 @@ export class NodeConn {
     this.set = [];
     const quiet = (p) => p.catch(() => null);
     await Promise.all(old.map((id) => quiet(this.call('Debugger.removeBreakpoint', { breakpointId: id }))));
-    const made = Object.entries(files).flatMap(([file, lines]) => lines.map((n) => quiet(this.call('Debugger.setBreakpointByUrl', { lineNumber: n - 1, urlRegex: urlRegex(file) }))));
+    const made = Object.entries(files).flatMap(([file, lines]) => lines.map((n) => quiet(this.call('Debugger.setBreakpointByUrl', { lineNumber: n - 1, urlRegex: urlRegex(...this.namesOf(file)) }))));
     for (const r of await Promise.all(made)) if (r) this.set.push(r.breakpointId);
   }
 

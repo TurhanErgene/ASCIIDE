@@ -241,3 +241,17 @@ test('a program that cannot be debugged says so', async (t) => {
   w.press(F5);
   await w.until(() => /Python and Node programs only/.test(w.app.note?.text), 'the note');
 });
+
+test('Node: breakpoints work in a folder opened by another name, such as a link', async (t) => {
+  const there = path.join(dir, 'the real ~folder');
+  fs.mkdirSync(there);
+  const link = path.join(dir, `p${n}`);
+  fs.symlinkSync(there, link, 'junction');
+  const w = world(t, { 'a.js': 'let a = 1;\na += 1;\nconsole.log(a);\n' }, 'a.js');
+  assert.equal(w.cwd, link);
+  w.breakAt(2);
+  w.press(F5);
+  await w.at(2);
+  w.press(F5);
+  await w.ended();
+});

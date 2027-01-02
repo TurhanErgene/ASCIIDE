@@ -910,10 +910,13 @@ const scenarios = {
     await type('a.py', 200);
     await send(keys.enter, 500);
     await until('the file is open', (t) => /1 \| row 1\b/.test(t));
-    await press(75, 37, 11, 8, '\x0b'); // Ctrl+K
-    await until('Ctrl+K says what Up and Down do', (t) => /Up\S* go 20 lines up/i.test(t));
-    await press(40, 80, 0, 256, keys.down);
-    await until('Ctrl+K Down goes 20 lines', (t) => /\b21:1\b|Ln 21\b|line 21\b/i.test(t));
+    if (process.platform === 'darwin') await send('\x1b[6;3~', 250); // there Ctrl+K Down moves the line
+    else {
+      await press(75, 37, 11, 8, '\x0b'); // Ctrl+K
+      await until('Ctrl+K says what Up and Down do', (t) => /Up\S* go 20 lines up/i.test(t));
+      await press(40, 80, 0, 256, keys.down);
+    }
+    await until('20 lines down', (t) => /\b21:1\b|Ln 21\b|line 21\b/i.test(t));
     await press(35, 79, 0, 256, keys.end);
     await press(8, 14, 127, 8, '\x1b[127;5u'); // Ctrl+Backspace
     await until('Ctrl+Backspace deletes the word', (t) => /21 \| row\s*(\||$)/m.test(t));
