@@ -24,6 +24,7 @@ export const DEFAULTS = {
   keybindings: {}, // key -> command, or null to free the key (see keybindings.js)
   lsp: {}, // language id -> [command, ...args]; false turns language servers off
   format: {}, // file extension -> [command, ...args]; false turns formatting off
+  closeBrackets: true, // "(" writes ")" as well
   formatOnSave: false,
   keepUnsaved: true, // copies of unsaved text, for after a crash
   snippets: {}, // language id, file extension or "*" -> { word: text or [lines] }
@@ -100,6 +101,9 @@ export const TEMPLATE = `// Asciide settings. Save (Ctrl+S) to apply them right 
   // gets the text on stdin and prints the result; {file} is the file's path.
   // "format": { "py": ["black", "-q", "--stdin-filename", "{file}", "-"] },
   // "formatOnSave": true,
+
+  // Typing ( [ { or a quote writes the closing one too. false = only what you type.
+  // "closeBrackets": false,
 
   // While text is unsaved, a copy lies in a private folder beside this file, to
   // bring it back after a crash or a power cut. false = keep none.
@@ -251,7 +255,7 @@ export function normalize(raw) {
   num('sidebarWidth', 12, 120, true);
   num('scrollback', 0, 200000);
   if (cfg.tabSize) cfg.tabSize = Math.round(cfg.tabSize);
-  for (const k of ['insertSpaces', 'sidebar', 'formatOnSave', 'keepUnsaved', 'updateCheck']) {
+  for (const k of ['insertSpaces', 'closeBrackets', 'sidebar', 'formatOnSave', 'keepUnsaved', 'updateCheck']) {
     if (raw[k] === undefined) continue;
     if (typeof raw[k] === 'boolean') cfg[k] = raw[k];
     else warn.push(`"${k}" must be true or false`);

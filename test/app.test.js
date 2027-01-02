@@ -556,10 +556,10 @@ test('word completion: suggests words from open files, Tab accepts, Esc closes',
   assert.equal(app.comp?.selected?.label, 'items');
   press(app, '\x1b');
   assert.equal(app.comp, null, 'Esc closes the list');
-  assert.equal(d.lines[3], 'calculate_total(it', 'and keeps the text');
+  assert.equal(d.lines[3], 'calculate_total(it)', 'and keeps the text');
   typeText(app, 'e');
   press(app, '\r');
-  assert.equal(d.lines[3], 'calculate_total(items', 'Enter accepts too');
+  assert.equal(d.lines[3], 'calculate_total(items)', 'Enter accepts too');
   typeText(app, ')\rre');
   assert.equal(app.comp?.items.some((i) => i.label === 'return'), true, 'Python keywords are offered');
 });

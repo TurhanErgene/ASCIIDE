@@ -13,9 +13,9 @@ test('typing, auto-indent and soft-tab backspace', () => {
   d.handleKey(k('tab'), 20);
   typeInto(d, 'if (x) {');
   d.handleKey(k('enter'), 20);
-  assert.deepEqual(d.lines, ['    if (x) {', '    ']);
+  assert.deepEqual(d.lines, ['    if (x) {', '        ', '    }']);
   d.handleKey(k('backspace'), 20);
-  assert.deepEqual(d.lines, ['    if (x) {', ''], 'one backspace removes a whole indent level');
+  assert.deepEqual(d.lines, ['    if (x) {', '    ', '    }'], 'one backspace removes a whole indent level');
   assert.equal(d.dirty, true);
 });
 

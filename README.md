@@ -252,6 +252,12 @@ for Python, JavaScript and TypeScript:
 | Verilog, SystemVerilog | verible-verilog-ls or svls |
 
 
+### Closing brackets
+
+Typing `(`, `[`, `{` or a quote writes the closing one too. Typing that yourself steps
+over it, `Backspace` between the two takes both, and `Enter` between brackets opens an
+indented line. `"closeBrackets": false` in the settings turns it off.
+
 ### Snippets
 
 Type `for`, `if`, `def`, `function` or the like on a line of its own and press

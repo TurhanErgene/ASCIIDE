@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import * as pairs from './pairs.js';
 import path from 'node:path';
 import { T } from './theme.js';
 import { charWidth, strWidth, truncate } from './width.js';
@@ -11,7 +12,7 @@ import { allFolds, foldAt, foldEnd, follow } from './folds.js';
 // undo/redo, search and syntax colours.
 
 // Indent settings (the settings file changes them).
-export const editorPrefs = { tabSize: 4, insertSpaces: true };
+export const editorPrefs = { tabSize: 4, insertSpaces: true, closeBrackets: true };
 const MAX_BYTES = 8 * 1024 * 1024;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const BLAME_W = 17; // columns for "who and when" beside the lines
@@ -483,7 +484,7 @@ export class Doc {
     try {
       order.forEach(({ c, i }, n) => {
         this.load(c);
-        fn(order.length - 1 - n);
+        pairs.keep(this, () => fn(order.length - 1 - n));
         done[i] = { up: this.lines.length - this.cy, left: this.line().length - this.cx };
       });
     } finally {
@@ -507,12 +508,12 @@ export class Doc {
     }
     if (k.ctrl && !k.alt && k.name === 's') return false; // saving keeps them
     if (k.name === 'paste') this.editAll('paste', () => this.insertText(k.text));
-    else if (plain && k.name === 'enter') this.editAll('newline', () => this.newline());
-    else if (plain && k.name === 'backspace') this.editAll('delete', () => this.backspace());
+    else if (plain && k.name === 'enter') this.editAll('newline', () => pairs.enter(this) || this.newline());
+    else if (plain && k.name === 'backspace') this.editAll('delete', () => pairs.backspace(this) || this.backspace());
     else if (plain && k.name === 'delete') this.editAll('delete', () => this.del());
     else if (k.name === 'backspace' || k.name === 'delete') this.editAll('delete', () => this.delWord(k.name === 'delete' ? 1 : -1));
     else if (plain && k.name === 'tab' && !k.shift) this.editAll('type', () => this.indent(false));
-    else if (plain && k.ch) this.editAll('type', () => this.insertText(k.ch));
+    else if (plain && k.ch) this.editAll('type', () => pairs.type(this, k.ch));
     else if (!k.alt && (['left', 'right', 'home', 'end'].includes(k.name) || (plain && (k.name === 'up' || k.name === 'down')))) this.moveAll(() => this.oneKey(k, pageH));
     else {
       this.extra = [];
@@ -659,6 +660,7 @@ export class Doc {
       return false;
     }
     if (this.multi) return true; // editAll() has recorded it
+    if (!['type', 'delete', 'newline'].includes(kind)) this.pairs = [];
     const now = Date.now();
     if (kind !== this.lastKind || now - this.lastAt > 1000 || kind === 'newline') {
       this.undoStack.push(this.state());
@@ -694,6 +696,7 @@ export class Doc {
   swap(from, to) {
     const s = from.pop();
     if (!s) return false;
+    this.pairs = [];
     to.push(this.state());
     this.lines = s.lines;
     this.anchor = s.anchor;
@@ -943,6 +946,7 @@ export class Doc {
     let msg = null;
     const movement = MOVES.has(k.name) && !k.alt;
     if (movement) {
+      if (k.ctrl || (k.name !== 'left' && k.name !== 'right')) this.pairs = []; // gone from there: nothing to step over
       if (k.shift) this.anchor ??= { cy: this.cy, cx: this.cx };
       else if (k.ctrl || !['left', 'right'].includes(k.name) || !this.selRange()) this.anchor = null; // Left and Right go to its edge
     }
@@ -984,12 +988,12 @@ export class Doc {
         case 'end': this.setX(this.line().length); break;
         case 'pageup': this.jump(1 - pageH, pageH, k.shift); break;
         case 'pagedown': this.jump(pageH - 1, pageH, k.shift); break;
-        case 'enter': this.newline(); break;
-        case 'backspace': this.backspace(); break;
+        case 'enter': pairs.enter(this) || this.newline(); break;
+        case 'backspace': pairs.backspace(this) || this.backspace(); break;
         case 'delete': this.del(); break;
         case 'tab': this.indent(k.shift); break;
         case 'escape': this.anchor = null; break;
-        default: if (k.ch) this.insertText(k.ch);
+        default: if (k.ch) pairs.type(this, k.ch);
       }
     }
     if (this.blocked) msg = '! this window is read-only';

@@ -250,7 +250,7 @@ test('hints without a server: from the definition in an open file', async () => 
   w.app.renderNow();
   w.press('\x1b');
   await w.until(() => !w.app.sig, 'Esc');
-  assert.equal(w.text().split('\n')[1], 'add(1,', 'Esc only closes the hint');
+  assert.equal(w.text().split('\n')[1], 'add(1,)', 'Esc only closes the hint');
   w.press('\x0b', ' ');
   assert.equal(marked(w), 'second = 2');
   w.press('2', ')');

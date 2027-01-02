@@ -114,6 +114,7 @@ async function send(s, wait = 300) {
 async function until(label, pred, ms = 12000) {
   for (const t0 = Date.now(); Date.now() - t0 < ms && !pred(screen().join('\n')); ) await sleep(50);
   expect(label, pred);
+  if (!results.at(-1).ok) snap(`after "${label}" failed`);
 }
 
 async function type(s, wait = 300) {
@@ -125,39 +126,39 @@ const scenarios = {
   async tour() {
     await sleep(4000);
     snap('start: terminal 1 focused, welcome in the editor');
-    expect('terminal 1 tab shown', (t) => /\[1:\w+\]/.test(t));
-    expect('welcome art shown', (t) => t.includes('\\____||___||___||____/ |_____|'));
+    await until('terminal 1 tab shown', (t) => /\[1:\w+\]/.test(t));
+    await until('welcome art shown', (t) => t.includes('\\____||___||___||____/ |_____|'));
 
     await type('echo hello-from-acd\r', 2000);
-    expect('shell ran a command', (t) => /^\|hello-from-acd/m.test(t) || t.includes('\nhello-from-acd') || /\|hello-from-acd/.test(t));
+    await until('shell ran a command', (t) => /^\|hello-from-acd/m.test(t) || t.includes('\nhello-from-acd') || /\|hello-from-acd/.test(t));
 
     await send(keys.ctrlT, 300);
     snap('Ctrl+T pressed in a shell: listening for a digit');
-    expect('status bar shows T chord', (t) => t.includes(' T > '));
+    await until('status bar shows T chord', (t) => t.includes(' T > '));
     await send('2', 3500);
     snap('T then 2: second terminal opened');
-    expect('terminal 2 tab active', (t) => t.includes('[2:'));
+    await until('terminal 2 tab active', (t) => t.includes('[2:'));
 
     await send(keys.altT, 200);
     await send('1', 800);
-    expect('Alt+T 1 returns to terminal 1', (t) => t.includes('[1:') && t.includes('TERMINAL 1'));
+    await until('Alt+T 1 returns to terminal 1', (t) => t.includes('[1:') && t.includes('TERMINAL 1'));
 
     await send(keys.altE, 400);
-    expect('Alt+E focuses explorer', (t) => t.includes(' EXPLORER '));
+    await until('Alt+E focuses explorer', (t) => t.includes(' EXPLORER '));
     await send(keys.end, 200);
     await send(keys.enter, 800);
     snap('opened the last file in the explorer as window 1');
-    expect('window 1 open', (t) => /\[1:[^\]]+\]/.test(t) && t.includes('WINDOW 1'));
+    await until('window 1 open', (t) => /\[1:[^\]]+\]/.test(t) && t.includes('WINDOW 1'));
 
     await send(keys.altP, 300);
     await type('keyboard', 300);
     snap('command palette filtered to "keyboard"');
     await send(keys.enter, 600);
-    expect('help opened as window 2', (t) => t.includes('[2:keys]'));
+    await until('help opened as window 2', (t) => t.includes('[2:keys]'));
 
     await send(keys.altW, 200);
     await send('1', 500);
-    expect('Alt+W 1 switches to window 1', (t) => t.includes('WINDOW 1'));
+    await until('Alt+W 1 switches to window 1', (t) => t.includes('WINDOW 1'));
 
     // Ctrl+W in a shell must still delete a word when no digit follows.
     await send(keys.altT, 200);
@@ -166,7 +167,7 @@ const scenarios = {
     await send(keys.ctrlW, 200);
     await type('word\r', 2000);
     snap('Ctrl+W passthrough: "echo keep dropme" ^W "word"');
-    expect('Ctrl+W reached the shell as delete-word', (t) => /echo keep word\s/.test(t) && !t.includes('dropmeword'));
+    await until('Ctrl+W reached the shell as delete-word', (t) => /echo keep word\s/.test(t) && !t.includes('dropmeword'));
 
     // Two-key bindings, in a file that is never saved.
     await send('\x1bo', 300);
@@ -174,17 +175,17 @@ const scenarios = {
     await send(keys.enter, 800);
     await send('\x0b', 300);
     snap('Ctrl+K pressed in the editor: waiting for the second key');
-    expect('status bar shows the pending Ctrl+K', (t) => t.includes(' Ctrl+K > '));
+    await until('status bar shows the pending Ctrl+K', (t) => t.includes(' Ctrl+K > '));
     await send('\x03', 400);
-    expect('Ctrl+K Ctrl+C comments the line', (t) => t.includes('// import fs from'));
+    await until('Ctrl+K Ctrl+C comments the line', (t) => t.includes('// import fs from'));
     await send('\x0b', 200);
     await send('\x15', 400);
-    expect('Ctrl+K Ctrl+U uncomments it', (t) => t.includes('import fs from') && !t.includes('// import fs from'));
+    await until('Ctrl+K Ctrl+U uncomments it', (t) => t.includes('import fs from') && !t.includes('// import fs from'));
 
     await send(keys.altQ, 300);
     snap('Alt+Q asks to quit');
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async keys() {
@@ -193,17 +194,17 @@ const scenarios = {
     await send('\x7f', 100);
     await send('\x7f', 100);
     await type('\r', 1500);
-    expect('Backspace edits the shell line', (t) => /echo abc\s/.test(t) && !t.includes('abcXY'));
+    await until('Backspace edits the shell line', (t) => /echo abc\s/.test(t) && !t.includes('abcXY'));
     await send('\x1b[A', 400); // history recall through the arrow key
-    expect('Up arrow recalls history', (t) => (t.match(/echo abc/g) || []).length >= 2);
+    await until('Up arrow recalls history', (t) => (t.match(/echo abc/g) || []).length >= 2);
     await send('\x03', 600);
-    expect('Ctrl+C reaches the shell, Asciide keeps running', () => !exited);
+    await until('Ctrl+C reaches the shell, Asciide keeps running', () => !exited);
     proc.resize(80, 24);
     term.resize(80, 24);
     rows = 24;
     await sleep(1200);
     snap('after resizing to 80x24');
-    expect('layout follows a resize', (t) => t.split('\n')[23].includes('TERMINAL 1'));
+    await until('layout follows a resize', (t) => t.split('\n')[23].includes('TERMINAL 1'));
     proc.resize(50, 16);
     term.resize(50, 16);
     rows = 16;
@@ -211,10 +212,10 @@ const scenarios = {
     snap('after resizing to 50x16 (sidebar hides)');
     await send(keys.altE, 400);
     snap('narrow: explorer takes the whole width');
-    expect('narrow explorer visible', (t) => t.includes('EXPLORER'));
+    await until('narrow explorer visible', (t) => t.includes('EXPLORER'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async kitty() {
@@ -222,16 +223,16 @@ const scenarios = {
     // Windows, ConPTY drops CSI-u input, so this only passes on Linux/macOS.
     await sleep(4000);
     await send(keys.csT, 300);
-    expect('Ctrl+Shift+T (CSI u) starts the T chord', (t) => t.includes(' T > '));
+    await until('Ctrl+Shift+T (CSI u) starts the T chord', (t) => t.includes(' T > '));
     await send('3', 3500);
-    expect('T 3 opens terminal 3', (t) => t.includes('[3:'));
+    await until('T 3 opens terminal 3', (t) => t.includes('[3:'));
     await send(keys.csW, 300);
-    expect('Ctrl+Shift+W (CSI u) starts the W chord', (t) => t.includes(' W > '));
+    await until('Ctrl+Shift+W (CSI u) starts the W chord', (t) => t.includes(' W > '));
     await send(keys.esc, 300);
     snap('after kitty-style chords');
     await send(keys.altQ, 300);
     await send(keys.altQ, 1500);
-    expect('Alt+Q twice quits', () => exited && exited.exitCode === 0);
+    await until('Alt+Q twice quits', () => exited && exited.exitCode === 0);
   },
 
   async verilog() {
@@ -242,7 +243,7 @@ const scenarios = {
     await send(keys.enter, 1500);
     await send('\x02', 600); // Ctrl+B: hide the sidebar
     dump(path.join(process.env.SHOT_DIR || '.', 'verilog.json'));
-    expect('a .v file opens', (t) => t.includes('module blink'));
+    await until('a .v file opens', (t) => t.includes('module blink'));
     await send(keys.altQ, 300);
     await send(keys.altQ, 1500);
   },
@@ -275,31 +276,31 @@ const scenarios = {
     // A session outlives its terminal: detach, close the window, come back.
     launch(['-s', SESSION, root]);
     await sleep(5000);
-    expect('session name in the title bar', (t) => t.includes(`:${SESSION}]`));
+    await until('session name in the title bar', (t) => t.includes(`:${SESSION}]`));
     await type('echo survives-detach\r', 2000);
     await send('\x1bd', 1500);
-    expect('Alt+D detaches and the client exits', () => exited && exited.exitCode === 0);
-    expect('the terminal is given back with a hint', (t) => t.includes(`detached from session "${SESSION}"`));
+    await until('Alt+D detaches and the client exits', () => exited && exited.exitCode === 0);
+    await until('the terminal is given back with a hint', (t) => t.includes(`detached from session "${SESSION}"`));
 
     launch(['-s', SESSION, root]);
     await sleep(2500);
     snap('re-attached');
-    expect('re-attach shows the same shell output', (t) => t.includes('survives-detach'));
+    await until('re-attach shows the same shell output', (t) => t.includes('survives-detach'));
     await type('echo second-visit\r', 2000);
-    expect('the shell still takes input', (t) => t.includes('second-visit'));
+    await until('the shell still takes input', (t) => t.includes('second-visit'));
 
     const first = proc;
     proc.kill(); // the connection drops without a goodbye (like SSH dying)
     await sleep(1000);
     launch(['attach', SESSION]);
     await sleep(2500);
-    expect('a dropped connection keeps the session', (t) => t.includes('second-visit'));
+    await until('a dropped connection keeps the session', (t) => t.includes('second-visit'));
     void first;
 
     await send(keys.altQ, 400);
-    expect('quit offers detach instead', (t) => t.includes('d detach'));
+    await until('quit offers detach instead', (t) => t.includes('d detach'));
     await send('y', 2000);
-    expect('quitting ends the client cleanly', () => exited && exited.exitCode === 0);
+    await until('quitting ends the client cleanly', () => exited && exited.exitCode === 0);
     launch(['attach', SESSION]);
     await until('and the session is gone', (t) => t.includes(`no session named "${SESSION}"`));
   },
@@ -311,31 +312,31 @@ const scenarios = {
     launch(['-s', SESSION, path.join(dir, 'a.txt')]);
     await sleep(5000);
     await type('unsaved-', 500);
-    expect('no notice while up to date', (t) => !t.includes('OLD VERSION'));
+    await until('no notice while up to date', (t) => !t.includes('OLD VERSION'));
     const probe = path.join(root, 'src', 'zz-e2e-probe.js');
     fs.writeFileSync(probe, '// left by test/drive.mjs restart; safe to delete\n');
     try {
       await sleep(3000);
       snap('after an update');
-      expect('the title bar says the session is old', (t) => t.includes('OLD VERSION'));
+      await until('the title bar says the session is old', (t) => t.includes('OLD VERSION'));
       await send('\x1bOP', 400);
       await type('restart', 400);
       await send(keys.enter, 400);
-      expect('it asks first', (t) => t.includes('Restart Asciide?'));
+      await until('it asks first', (t) => t.includes('Restart Asciide?'));
       await send('y', 6000);
       snap('restarted');
-      expect('the notice is gone', (t) => !t.includes('OLD VERSION') && t.includes(`:${SESSION}]`));
-      expect('unsaved text is back', (t) => t.includes('unsaved-first line') && t.includes('a.txt*'));
+      await until('the notice is gone', (t) => !t.includes('OLD VERSION') && t.includes(`:${SESSION}]`));
+      await until('unsaved text is back', (t) => t.includes('unsaved-first line') && t.includes('a.txt*'));
       await send(keys.altT, 200);
       await send('1', 300);
       await type('echo new-shell\r', 2000);
-      expect('the new shell takes input', (t) => t.includes('new-shell'));
+      await until('the new shell takes input', (t) => t.includes('new-shell'));
     } finally {
       fs.unlinkSync(probe);
       await send(keys.altQ, 300);
       await send('y', 1500);
     }
-    expect('quitting still works', () => exited && exited.exitCode === 0);
+    await until('quitting still works', () => exited && exited.exitCode === 0);
   },
 
   async conflicts() {
@@ -372,10 +373,10 @@ const scenarios = {
     await until('it says how to go on', (t) => t.includes('none left: c commits the merge'));
     await send('c', 400);
     await send(keys.enter, 1500);
-    expect('the merge is committed', () => g('log', '-1', '--format=%P').split(' ').length === 2 && g('show', 'HEAD:menu.txt').replace(/\r/g, '') === 'lentil soup\nrice\nbread\nsalad\nbeans\nfish\nblack tea\nmint tea');
+    await until('the merge is committed', () => g('log', '-1', '--format=%P').split(' ').length === 2 && g('show', 'HEAD:menu.txt').replace(/\r/g, '') === 'lentil soup\nrice\nbread\nsalad\nbeans\nfish\nblack tea\nmint tea');
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('quitting works', () => exited && exited.exitCode === 0);
+    await until('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async replace() {
@@ -389,10 +390,10 @@ const scenarios = {
     await type('colour\r', 300);
     await type('color\r', 400);
     snap('asking about a match');
-    expect('it asks about the first match', (t) => t.includes('Replace with "color"?  1 of 3'));
+    await until('it asks about the first match', (t) => t.includes('Replace with "color"?  1 of 3'));
     await send('n', 200);
     await send('a', 400);
-    expect('the rest is replaced', (t) => t.includes('const colour') && t.includes('use(color, color)') && t.includes('replaced 2, left 1'));
+    await until('the rest is replaced', (t) => t.includes('const colour') && t.includes('use(color, color)') && t.includes('replaced 2, left 1'));
     await send('\x1a', 300);
     await send(keys.ctrlS, 500);
     await send('\x1bf', 300);
@@ -405,17 +406,17 @@ const scenarios = {
     for (let i = 0; i < 3; i++) await send(keys.down, 100);
     await send(' ', 400);
     snap('replace in files');
-    expect('it shows the line left out', (t) => t.includes('REPLACE IN FILES') && /\[ \] b\.js:2/.test(t) && t.includes('4 matches in 2 files'));
+    await until('it shows the line left out', (t) => t.includes('REPLACE IN FILES') && /\[ \] b\.js:2/.test(t) && t.includes('4 matches in 2 files'));
     await send(keys.enter, 300);
-    expect('it asks once more', (t) => t.includes('Replace 4 matches in 2 files with "color"?'));
+    await until('it asks once more', (t) => t.includes('Replace 4 matches in 2 files with "color"?'));
     await send('y', 800);
-    expect('both files have it', () => read('a.js') === 'const color = 1;\nuse(color, color);\n' && read('b.js') === 'print(color);\n// the colour stays\n');
+    await until('both files have it', () => read('a.js') === 'const color = 1;\nuse(color, color);\n' && read('b.js') === 'print(color);\n// the colour stays\n');
     await send('\x1bOP', 300);
     await type('undo the last\r', 800);
-    expect('and it can be undone', () => read('a.js').includes('const colour') && read('b.js').includes('print(colour)'));
+    await until('and it can be undone', () => read('a.js').includes('const colour') && read('b.js').includes('print(colour)'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('quitting works', () => exited && exited.exitCode === 0);
+    await until('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async recover() {
@@ -429,22 +430,22 @@ const scenarios = {
     await type('unsaved-', 2500);
     process.kill((await sessionInfo(SESSION)).pid, 'SIGKILL');
     for (let i = 0; i < 100 && !exited; i++) await sleep(50);
-    expect('the session is gone', () => exited);
+    await until('the session is gone', () => exited);
     launch([], dir);
     await until('the start screen says so', (t) => t.includes('1 unsaved file to bring back'));
     await send(keys.esc, 1000);
     launch(['-s', SESSION, dir]);
     await until('the text is back, still unsaved', (t) => t.includes('unsaved-first line') && t.includes('a.txt*') && t.includes('brought back unsaved text'));
     snap('brought back');
-    expect('the file is as it was', () => fs.readFileSync(file, 'utf8') === 'first line\n');
+    await until('the file is as it was', () => fs.readFileSync(file, 'utf8') === 'first line\n');
     await send(keys.ctrlS, 1500);
-    expect('Ctrl+S saves it', () => fs.readFileSync(file, 'utf8') === 'unsaved-first line\n');
+    await until('Ctrl+S saves it', () => fs.readFileSync(file, 'utf8') === 'unsaved-first line\n');
     const left = `${process.env.ASCIIDE_CONFIG}.unsaved`;
     for (let i = 0; i < 60 && fs.readdirSync(left).length; i++) await sleep(50);
-    expect('and no copy stays behind', () => !fs.readdirSync(left).length);
+    await until('and no copy stays behind', () => !fs.readdirSync(left).length);
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('quitting works', () => exited && exited.exitCode === 0);
+    await until('quitting works', () => exited && exited.exitCode === 0);
   },
 
   async learn() {
@@ -457,28 +458,28 @@ const scenarios = {
     await type('practise', 300);
     await send(keys.enter, 4000);
     snap('the game starts');
-    expect('the game asks how to play', (t) => t.includes('PRACTISE THE KEYS') && t.includes('from memory'));
+    await until('the game asks how to play', (t) => t.includes('PRACTISE THE KEYS') && t.includes('from memory'));
     const folder = mine().filter((f) => !before.includes(f));
-    expect('it has a folder of its own', () => folder.length === 1);
+    await until('it has a folder of its own', () => folder.length === 1);
     await send('1', 500);
     snap('the first task');
-    expect('a task names its key', (t) => /TASK 1 OF \d+/.test(t) && /Press (Alt|Option)\+E/.test(t));
+    await until('a task names its key', (t) => /TASK 1 OF \d+/.test(t) && /Press (Alt|Option)\+E/.test(t));
     await send(keys.altE, 400);
-    expect('doing it is noticed', (t) => t.includes('Yes!'));
+    await until('doing it is noticed', (t) => t.includes('Yes!'));
     await send(keys.enter, 400);
-    expect('the next task', (t) => t.includes('TASK 2 OF'));
+    await until('the next task', (t) => t.includes('TASK 2 OF'));
     await send(keys.altE, 1600);
-    expect('goes on by itself', (t) => t.includes('TASK 3 OF'));
+    await until('goes on by itself', (t) => t.includes('TASK 3 OF'));
     await send('\x0e', 300);
-    expect('Ctrl+N skips', (t) => t.includes('Skipped'));
+    await until('Ctrl+N skips', (t) => t.includes('Skipped'));
     await send(keys.enter, 300);
     await send(keys.altQ, 2500);
     snap('back at the start screen');
-    expect('leaving goes back to the start screen', (t) => t.includes('THIS FOLDER') && t.includes('Practise the keys'));
-    expect('the folder is gone', () => !mine().includes(folder[0]));
+    await until('leaving goes back to the start screen', (t) => t.includes('THIS FOLDER') && t.includes('Practise the keys'));
+    await until('the folder is gone', () => !mine().includes(folder[0]));
     await type('practise', 300);
     await send(keys.enter, 4000);
-    expect('it can be played again', (t) => t.includes('PRACTISE THE KEYS'));
+    await until('it can be played again', (t) => t.includes('PRACTISE THE KEYS'));
     await send(keys.esc, 500);
     await until('and left again', (t) => t.includes('THIS FOLDER'));
     await send(keys.esc, 500);
@@ -497,35 +498,35 @@ const scenarios = {
     await sleep(2000);
     snap('start screen');
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, 'start.json'));
-    expect('offers this folder first', (t) => />[\s\d]+Open first/.test(t));
-    expect('lists the running session', (t) => /RUNNING SESSIONS[^]*second/.test(t));
-    expect('lists the recent file', (t) => /RECENT FILES[^]*notes\.txt/.test(t));
+    await until('offers this folder first', (t) => />[\s\d]+Open first/.test(t));
+    await until('lists the running session', (t) => /RUNNING SESSIONS[^]*second/.test(t));
+    await until('lists the recent file', (t) => /RECENT FILES[^]*notes\.txt/.test(t));
     await type('second', 300);
     await send(keys.enter, 2500);
-    expect('Enter goes back to the session', (t) => t.includes('hello notes') && t.includes(':second]'));
+    await until('Enter goes back to the session', (t) => t.includes('hello notes') && t.includes(':second]'));
     await send('\x1bd', 1200);
-    expect('leaving names the number', (t) => /acd attach \d/.test(t));
+    await until('leaving names the number', (t) => /acd attach \d/.test(t));
     launch([], path.join(dir, 'first'));
     await sleep(2000);
     await type('second', 300);
     await send('\x1b[3~', 300);
-    expect('Del asks before ending a session', (t) => t.includes('End second? Closes 1 shell'));
+    await until('Del asks before ending a session', (t) => t.includes('End second? Closes 1 shell'));
     await send('y', 2500);
     await send(keys.esc, 300);
     snap('after ending a session');
-    expect('the ended session is now a recent folder', (t) => /RECENT FOLDERS[^]*second/.test(t) && /second.*now/.test(t));
+    await until('the ended session is now a recent folder', (t) => /RECENT FOLDERS[^]*second/.test(t) && /second.*now/.test(t));
     await send(keys.enter, 5000);
-    expect('Enter opens this folder', (t) => t.includes(':first]') && t.includes('EXPLORER'));
+    await until('Enter opens this folder', (t) => t.includes(':first]') && t.includes('EXPLORER'));
     await type('echo typed-ok\r', 2000);
-    expect('keys reach it', (t) => t.includes('typed-ok'));
+    await until('keys reach it', (t) => t.includes('typed-ok'));
     await send('\x1bd', 1200);
     launch([], path.join(dir, 'first'));
     await sleep(2000);
     snap('this folder has a session');
-    expect('offers to go back or a new session', (t) => t.includes('Go back to first') && t.includes('New session'));
+    await until('offers to go back or a new session', (t) => t.includes('Go back to first') && t.includes('New session'));
     await send(keys.down, 200);
     await send(keys.enter, 5000);
-    expect('a second session for the folder', (t) => t.includes(':first-2]'));
+    await until('a second session for the folder', (t) => t.includes(':first-2]'));
     await send(keys.altQ, 300);
     await send('y', 2000);
     launch([], path.join(dir, 'first'));
@@ -537,16 +538,16 @@ const scenarios = {
     await sleep(2000);
     await send(keys.esc, 2000);
     snap('after Esc');
-    expect('Esc leaves', () => exited && exited.exitCode === 0);
+    await until('Esc leaves', () => exited && exited.exitCode === 0);
     launch([], path.join(dir, 'first'));
     await sleep(2000);
     await type('new fi', 300);
     await send(keys.enter, 300);
     await type('made.txt', 300);
     snap('a new file');
-    expect('asks for the path of a new file', (t) => /NEW FILE > .*made\.txt/.test(t) && t.includes('create it'));
+    await until('asks for the path of a new file', (t) => /NEW FILE > .*made\.txt/.test(t) && t.includes('create it'));
     await send(keys.enter, 5000);
-    expect('the new file is created and open', (t) => /\[1:made\.txt/.test(t) && fs.existsSync(path.join(dir, 'first', 'made.txt')));
+    await until('the new file is created and open', (t) => /\[1:made\.txt/.test(t) && fs.existsSync(path.join(dir, 'first', 'made.txt')));
     await send(keys.altQ, 300);
     await send('y', 2000);
   },
@@ -565,12 +566,12 @@ const scenarios = {
     await send('s', 3500);
     await type('echo right-half\r', 1500);
     snap('editor and terminal both split');
-    expect('two editor halves', (t) => t.includes('import fs from') && t.includes("import path from 'node:path';"));
-    expect('two shells side by side', (t) => /\[1:\w+\]/.test(t) && /\[2:\w+\]/.test(t) && t.includes('right-half'));
+    await until('two editor halves', (t) => t.includes('import fs from') && t.includes("import path from 'node:path';"));
+    await until('two shells side by side', (t) => /\[1:\w+\]/.test(t) && /\[2:\w+\]/.test(t) && t.includes('right-half'));
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '5-split.json'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async search() {
@@ -578,13 +579,13 @@ const scenarios = {
     await send('\x1bf', 300);
     await type('splitRects', 2500);
     snap('search in files');
-    expect('results list file:line', (t) => /src\/app\.js:\d+/.test(t) && /matches in \d+ file/.test(t));
+    await until('results list file:line', (t) => /src\/app\.js:\d+/.test(t) && /matches in \d+ file/.test(t));
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '6-search.json'));
     await send(keys.enter, 800);
-    expect('Enter opens the file at the match', (t) => t.includes('[1:app.js]') && t.includes('splitRects'));
+    await until('Enter opens the file at the match', (t) => t.includes('[1:app.js]') && t.includes('splitRects'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async copy() {
@@ -592,7 +593,7 @@ const scenarios = {
     await type('echo copy-me-please; echo other-line\r', 2000);
     await send(keys.altT, 200);
     await send('c', 400);
-    expect('T c shows copy mode', (t) => t.includes('COPY MODE') && t.includes(' COPY 1 '));
+    await until('T c shows copy mode', (t) => t.includes('COPY MODE') && t.includes(' COPY 1 '));
     await send('/', 200);
     await type('copy-me', 200);
     await send(keys.enter, 300);
@@ -601,27 +602,27 @@ const scenarios = {
     snap('copy mode with a selection');
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '7-copy.json'));
     await send('y', 400);
-    expect('y copies the selection', (t) => t.includes('copied 14 characters'));
+    await until('y copies the selection', (t) => t.includes('copied 14 characters'));
     if (process.platform === 'darwin') expect('into the Mac clipboard too', () => execFileSync('pbpaste', { encoding: 'utf8' }) === 'copy-me-please');
-    expect('and leaves copy mode', (t) => !t.includes('COPY MODE'));
+    await until('and leaves copy mode', (t) => !t.includes('COPY MODE'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async git() {
     // Looks only: never stages or commits in the repository it runs in.
     await sleep(4000);
     await send('\x1bg', 1200);
-    expect('git view in the sidebar', (t) => t.includes('[GIT]') && /CHANGES \(\d+\)|nothing to commit/.test(t));
+    await until('git view in the sidebar', (t) => t.includes('[GIT]') && /CHANGES \(\d+\)|nothing to commit/.test(t));
     await send(keys.down, 200);
     await send(keys.enter, 1200);
     snap('git view with a diff');
     if (process.env.SHOT_DIR) dump(path.join(process.env.SHOT_DIR, '8-git.json'));
-    expect('diff window opened', (t) => /\[\d:diff /.test(t) || t.includes('nothing to commit'));
+    await until('diff window opened', (t) => /\[\d:diff /.test(t) || t.includes('nothing to commit'));
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
   },
 
   async themes() {
@@ -651,14 +652,14 @@ const scenarios = {
         await send(keys.down, 400);
         shot('picker');
         await send(keys.esc, 400);
-        expect('Esc saves nothing', () => saved().includes('"theme": "ember"'));
+        await until('Esc saves nothing', () => saved().includes('"theme": "ember"'));
         await send(keys.altP, 300);
         await type('colour theme', 300);
         await send(keys.enter, 400);
       }
       await type(name, 300);
       await send(keys.enter, 900);
-      expect(`${name} is saved, comments kept`, (t) => t.includes(`theme ${name}`) && saved().includes(`"theme": "${name}"`) && saved().includes('// Colour theme.'));
+      await until(`${name} is saved, comments kept`, (t) => t.includes(`theme ${name}`) && saved().includes(`"theme": "${name}"`) && saved().includes('// Colour theme.'));
       if (name !== 'default' && !mono) expect(`${name} paints every cell`, blankIsPainted);
       await sleep(4500); // until the message is gone
       shot(`theme-${name}`);
@@ -675,8 +676,8 @@ const scenarios = {
     await send(keys.esc, 300);
     await send(keys.altQ, 300);
     await send('y', 1500);
-    expect('Asciide exited cleanly', () => exited && exited.exitCode === 0);
-    expect('the cursor gets its own colour back', () => cursorColor === null);
+    await until('Asciide exited cleanly', () => exited && exited.exitCode === 0);
+    await until('the cursor gets its own colour back', () => cursorColor === null);
   },
 
   // F12 / Shift+F12 / Ctrl+K I with pyright (when installed), then F12 in a
@@ -695,7 +696,7 @@ const scenarios = {
     const server = !!findExecutable('pyright-langserver') || !!findExecutable('basedpyright-langserver') || !!findExecutable('pylsp');
     if (server) expect('F12 opens b.py at the definition', (t) => t.includes('b.py') && /def greet\(name\)/.test(t));
     await send(shiftF12, 1000);
-    expect('Shift+F12 comes back to a.py', (t) => /\[\d:a\.py/.test(t) || t.includes('a.py ['));
+    await until('Shift+F12 comes back to a.py', (t) => /\[\d:a\.py/.test(t) || t.includes('a.py ['));
     await send('\x0b', 200);
     await send('i', 4000);
     snap('after Ctrl+K I');
@@ -710,7 +711,7 @@ const scenarios = {
     snap('F12 without a language server');
     const row = screen().findIndex((l) => l.includes('local function add'));
     const at = term.buffer.active;
-    expect('falls back to the open files', () => at.cursorY === row && screen()[row].indexOf('add(a') === at.cursorX);
+    await until('falls back to the open files', () => at.cursorY === row && screen()[row].indexOf('add(a') === at.cursorX);
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -738,10 +739,10 @@ const scenarios = {
     await send(keys.enter, 500);
     await until('shows the changes first', (t) => t.includes('RENAME greet') && t.includes('b.py:5  welcome("me")'), 40000);
     snap('rename');
-    expect('nothing is written yet', () => !fs.readFileSync(path.join(dir, 'b.py'), 'utf8').includes('welcome'));
+    await until('nothing is written yet', () => !fs.readFileSync(path.join(dir, 'b.py'), 'utf8').includes('welcome'));
     await send(keys.enter, 500);
     await until('says what it did', (t) => t.includes(`renamed greet to welcome in ${server ? '2 files' : '1 file'}`));
-    expect('the open file is saved', () => fs.readFileSync(path.join(dir, 'b.py'), 'utf8').startsWith('def welcome(name)'));
+    await until('the open file is saved', () => fs.readFileSync(path.join(dir, 'b.py'), 'utf8').startsWith('def welcome(name)'));
     if (server) expect('and the closed one, but not its comment', () => fs.readFileSync(path.join(dir, 'a.py'), 'utf8') === 'from b import welcome\n\nwelcome("you")\n# greet everyone\n');
     await send(keys.altQ, 300);
     await send('y', 1000);
@@ -763,7 +764,7 @@ const scenarios = {
     await type('feed', 300);
     await send(keys.enter, 600);
     const row = screen().findIndex((l) => l.includes('def feed(pet)'));
-    expect('Enter goes to the function', () => row > 0 && term.buffer.active.cursorY === row);
+    await until('Enter goes to the function', () => row > 0 && term.buffer.active.cursorY === row);
     await send('\x0b', 200);
     await send('j', 400);
     await type('feed', 200);
@@ -791,10 +792,10 @@ const scenarios = {
     const server = screen().join('\n').includes('ERRORS AND WARNINGS');
     snap('Ctrl+K X');
     if (server) {
-      expect('lists the errors', (t) => t.includes('"Path" is not defined') && t.includes('main.py:4') && t.includes('"helper" is not defined') && t.includes('2 errors, 0 warnings'));
+      await until('lists the errors', (t) => t.includes('"Path" is not defined') && t.includes('main.py:4') && t.includes('"helper" is not defined') && t.includes('2 errors, 0 warnings'));
       await send(keys.esc, 400);
       await send('\x1b[19~', 400); // F8
-      expect('F8 goes to the first one', (t) => t.includes('Ln 4') || t.includes('error 1 of 2'));
+      await until('F8 goes to the first one', (t) => t.includes('Ln 4') || t.includes('error 1 of 2'));
       await send('\x0b', 200);
       await send('.', 500);
       await until('offers the import from the library', (t) => t.includes('QUICK FIX') && t.includes('from pathlib import Path'));
@@ -858,7 +859,7 @@ const scenarios = {
     await until('asks before publishing', (t) => t.includes('Publish the branch topic to origin?'));
     await send('y');
     await until('published', (t) => t.includes('published topic to origin'));
-    expect('the server has it', () => g(path.join(dir, 'server.git'), 'log', '-1', '--format=%s', 'topic') === 'second');
+    await until('the server has it', () => g(path.join(dir, 'server.git'), 'log', '-1', '--format=%s', 'topic') === 'second');
     await send(keys.altQ, 300);
     await send('y', 1000);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
@@ -990,7 +991,7 @@ process.stdin.on('data', (d) => {
     await send('a', 300);
     await until('opens in its own terminal', (t) => /\[\d:claude\]/.test(t) && t.includes('trust this folder?'));
     await until('waits while it asks something', (t) => t.includes('answer Claude Code first'));
-    expect('and typed nothing into the question', (t) => !t.includes('EARLY'));
+    await until('and typed nothing into the question', (t) => !t.includes('EARLY'));
     await send(keys.enter, 500);
     await until('then the lines are in the prompt', (t) => t.includes('\u276f @"a b.txt#L2"'));
     await type('why?', 300);

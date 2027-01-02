@@ -284,6 +284,7 @@ Editor windows
   Shift+arrows select    Ctrl+A all    Ctrl+C / X / V copy, cut, paste
   Ctrl+Shift+Up/Down select 5 lines at a time    Shift+PgUp/PgDn a page
   (Windows Terminal keeps Ctrl+Shift+Up/Down: F1 > "Keys that Windows Terminal keeps")
+  A bracket or quote brings its closing one; "closeBrackets": false stops that
   Ctrl+Backspace / Ctrl+Delete a word    Ctrl+Enter a new line below, + Shift above
   Ctrl+F find (Enter / Down next, Up previous)    F3 / Shift+F3 again
   Ctrl+R replace: y / n for each match, a for all the rest. With several lines
@@ -1983,6 +1984,7 @@ export class App {
     this.setTheme(cfg.theme);
     editorPrefs.tabSize = cfg.tabSize;
     editorPrefs.insertSpaces = cfg.insertSpaces;
+    editorPrefs.closeBrackets = cfg.closeBrackets;
     termPrefs.shell = cfg.shell;
     termPrefs.scrollback = cfg.scrollback;
     this.setLayout(this.keyLayout);
